@@ -1,38 +1,42 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
 import { TextField } from '../../components/TextField';
+import { CheckboxField } from '../../components/FormFields';
 import {
   APPLICATION_TYPES, CARE_NEEDS, EVIDENCE_LABELS, EVIDENCE_SAMPLES, RELATIONSHIPS,
-  documentUrl, evidenceUrl, getSubmission, getSubmissions, requestCorrection,
+  SUBMISSION_PROGRESS_LABEL, acceptSubmission, documentUrl, evidenceUrl, getSubmission, getSubmissions, requestCorrection,
   type ApplicationForm, type Submission, type SubmissionAudience,
 } from '../../api/registration';
 import { EmptyBlock, ErrorBlock, FormMessage, LoadingBlock } from '../../components/Feedback';
 import { Pagination } from '../../components/Pagination';
 import { useApiData } from '../../hooks/useApiData';
 import { PageHead } from '../../layout/PageHead';
-import { Link } from '../../router';
+import { useAuth } from '../../auth/AuthContext';
+import { setFlash } from '../../flash';
+import { Link, navigate } from '../../router';
+import { DEMO_NOTICE } from '../../siteConfig';
 import { DocumentViewer } from './DocumentViewer';
 import { VerificationPanel } from './VerificationPanel';
-import { siteText } from '../../siteConfig';
 
 const DATE_TIME = new Intl.DateTimeFormat('ko-KR', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul',
 });
+const INTAKE_TITLE = '온라인 신청 접수함';
 
 export function SubmissionListPage({ audience }: { audience: SubmissionAudience }) {
   const [page, setPage] = useState(1);
   const result = useApiData((signal) => getSubmissions(audience, page, signal), [audience, page]);
-  const title = audience === 'staff' ? siteText('가상 제출함', '온라인 신청 접수함') : '내 신청 현황';
+  const title = audience === 'staff' ? INTAKE_TITLE : '내 신청 현황';
   const path = audience === 'staff' ? '/intake' : '/my/applications';
 
   return (
     <div className="inner page registration-submissions">
       <PageHead parents={[{ label: '홈', to: '/' }]} title={title} />
-      {result.loading && <LoadingBlock label={siteText('모의 신청을 불러오는 중', '신청을 불러오는 중')} />}
+      {result.loading && <LoadingBlock label="모의 신청을 불러오는 중" />}
       {result.error && <ErrorBlock message={result.error.message} onRetry={result.reload} />}
       {!result.loading && !result.error && result.data?.items.length === 0 && (
-        <EmptyBlock message={audience === 'staff' ? siteText('관할에 제출된 모의 신청이 없습니다.', '관할에 제출된 신청이 없습니다.') : siteText('제출한 모의 신청이 없습니다.', '제출한 신청이 없습니다.')}>
-          {audience === 'applicant' && <Link className="krds-btn medium primary" to="/apply/new">신청서 작성</Link>}
+        <EmptyBlock message={audience === 'staff' ? '관할에 제출된 모의 신청이 없습니다.' : '제출한 모의 신청이 없습니다.'}>
+          {audience === 'applicant' && <Link className="krds-btn medium primary" to="/apply/new">시연 신청 시작</Link>}
         </EmptyBlock>
       )}
       {!result.loading && !result.error && result.data && result.data.items.length > 0 && (
@@ -45,7 +49,7 @@ export function SubmissionListPage({ audience }: { audience: SubmissionAudience 
                   <span>{item.submissionNumber}</span>
                 </Link>
                 <p>{APPLICATION_TYPES[item.applicationType]} · {item.region.name} · {DATE_TIME.format(new Date(item.submittedAt))}</p>
-                <p>{item.revision}차 제출 · {item.status === 'CHANGES_REQUESTED' ? '보완 요청' : '제출 완료'}</p>
+                <p>{item.revision}차 제출 · {SUBMISSION_PROGRESS_LABEL[item.progress]}</p>
               </li>
             ))}
           </ul>
@@ -70,13 +74,15 @@ function SubmittedValues({ form }: { form: ApplicationForm }) {
         {form.applicant && <div><dt>대리 신청인</dt><dd>{form.applicant.name} · {RELATIONSHIPS[form.applicant.relationship]}</dd></div>}
         {form.caregiver && <div><dt>별도 보호자</dt><dd>{form.caregiver.name} · {RELATIONSHIPS[form.caregiver.relationship]}</dd></div>}
         <div><dt>필요한 돌봄</dt><dd>{form.careNeeds.map((need) => CARE_NEEDS[need]).join(', ')}</dd></div>
-        <div><dt>{siteText('가상 증빙', '증빙')}</dt><dd>{form.evidence.map((kind) => EVIDENCE_LABELS[kind]).join(', ') || '별도 증빙 없음'}</dd></div>
+        <div><dt>가상 증빙</dt><dd>{form.evidence.map((kind) => EVIDENCE_LABELS[kind]).join(', ') || '별도 증빙 없음'}</dd></div>
       </dl>
     </section>
   );
 }
 
-function CorrectionForm({ submission, onSaved }: { submission: Submission; onSaved: (value: Submission) => void }) {
+function CorrectionForm({ submission, onSaved, onConflict }: {
+  submission: Submission; onSaved: (value: Submission) => void; onConflict: (message: string) => void;
+}) {
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +95,11 @@ function CorrectionForm({ submission, onSaved }: { submission: Submission; onSav
     try {
       onSaved(await requestCorrection(submission.id, submission.revision, reason.trim()));
     } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : '보완 요청을 저장하지 못했습니다.');
+      if (cause instanceof ApiError && cause.status === 409) {
+        onConflict(cause.message);
+      } else {
+        setError(cause instanceof ApiError ? cause.message : '보완 요청을 저장하지 못했습니다.');
+      }
     } finally {
       setSaving(false);
     }
@@ -105,29 +115,64 @@ function CorrectionForm({ submission, onSaved }: { submission: Submission; onSav
   );
 }
 
-/**
- * KRDS 신청 서비스 패턴 ‘완료’(krds.go.kr service_04_07, 예시 sample_appl_04):
- * ‘[서비스] 신청이 완료되었습니다’ 큰 문구(‘완료’ 강조) → 핵심 정보 요약 → 다시 신청하기·신청 내역 보기 → 관련 서비스 링크.
- * 전에는 제출 뒤 상세 화면 제목만 ‘모의 제출 완료’로 바뀌고 완료를 알리는 강조가 없었다(11/16).
- */
+function AcceptForm({ submission, onConflict }: { submission: Submission; onConflict: (message: string) => void }) {
+  const [confirmed, setConfirmed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function accept(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || !confirmed) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const { caseId, receiptNumber } = await acceptSubmission(submission.id, submission.revision);
+      setFlash(`${receiptNumber} 시연 접수를 완료했습니다.`);
+      navigate('/cases/' + caseId);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        onConflict(cause.message);
+      } else {
+        setError(cause instanceof ApiError ? cause.message : '시연 접수를 저장하지 못했습니다.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="registration-form-section" onSubmit={accept} aria-labelledby="accept-heading">
+      <h2 id="accept-heading">시연 접수</h2>
+      <p>이 제출본을 {submission.submissionNumber} 업무 사례에 연결합니다.</p>
+      <CheckboxField id="accept-evidence" label="제출 서류와 필요한 가상 증빙을 확인했습니다"
+        checked={confirmed} onChange={setConfirmed} disabled={saving} />
+      {error && <FormMessage tone="error">{error}</FormMessage>}
+      <button type="submit" className="krds-btn medium primary" disabled={!confirmed || saving}>
+        {saving ? '접수 중…' : '시연 접수 처리'}
+      </button>
+    </form>
+  );
+}
+
 function SubmissionComplete({ submission }: { submission: Submission }) {
   return (
     <section className="comp-wrap" aria-labelledby="comp-title">
       <h2 id="comp-title" className="comp-msg-wrap">
         <span className="comp-msg-icon" aria-hidden="true" />
-        돌봄 신청이 <span className="point">완료</span>되었습니다.
+        가상 신청서를 <span className="point">제출</span>했습니다.
       </h2>
-      <p className="comp-msg-sub">접수번호로 진행 상황을 확인할 수 있습니다. 관할 읍면동에서 확인한 뒤 안내 방법으로 연락드립니다.</p>
+      <p className="comp-msg-sub">담당자 확인을 기다리고 있습니다. 내 신청 현황에서 같은 번호로 진행 상황을 확인할 수 있습니다.</p>
+      <p className="comp-msg-sub">{DEMO_NOTICE}</p>
       <ul className="comp-info-box">
-        <li><div className="key">접수번호</div><div className="value">{submission.submissionNumber}</div></li>
+        <li><div className="key">시연 신청번호</div><div className="value">{submission.submissionNumber}</div></li>
         <li><div className="key">대상자</div><div className="value">{submission.beneficiaryName}</div></li>
         <li><div className="key">신청 유형</div><div className="value">{APPLICATION_TYPES[submission.applicationType]}</div></li>
-        <li><div className="key">접수처</div><div className="value">{siteText('가상 통합돌봄 접수처', '통합돌봄 접수처')} · {submission.region.name}</div></li>
+        <li><div className="key">접수처</div><div className="value">가상 통합돌봄 접수처 · {submission.region.name}</div></li>
         <li><div className="key">제출 시각</div><div className="value">{DATE_TIME.format(new Date(submission.submittedAt))}</div></li>
       </ul>
       <div className="comp-btn-wrap">
         <Link className="krds-btn xlarge tertiary" to="/apply/new">다시 신청하기</Link>
-        <Link className="krds-btn xlarge primary" to="/my/applications">신청 내역 보기</Link>
+        <Link className="krds-btn xlarge primary" to="/my/applications">내 신청 현황 보기</Link>
       </div>
       <dl className="comp-link-box">
         <dt>
@@ -147,35 +192,63 @@ function SubmissionComplete({ submission }: { submission: Submission }) {
 }
 
 export function SubmissionDetailPage({ id, audience }: { id: string; audience: SubmissionAudience }) {
-  const [selectedRevision, setSelectedRevision] = useState<number>();
+  const [selectedRevision, setSelectedRevision] = useState<number | undefined>(() => {
+    const revision = Number(new URLSearchParams(window.location.search).get('revision'));
+    return Number.isSafeInteger(revision) && revision > 0 ? revision : undefined;
+  });
+  const [actionError, setActionError] = useState<string | null>(null);
+  const { state } = useAuth();
   const result = useApiData(
     (signal) => getSubmission(audience, id, signal, selectedRevision), [audience, id, selectedRevision],
   );
   const staff = audience === 'staff';
   const listPath = staff ? '/intake' : '/my/applications';
-  const listTitle = staff ? siteText('가상 제출함', '온라인 신청 접수함') : '내 신청 현황';
+  const listTitle = staff ? INTAKE_TITLE : '내 신청 현황';
   const submission = result.data;
   // 제출 직후 한 번만 완료 안내를 보이고 주소에서 done=1을 지운다. 새로고침·뒤로가기·즐겨찾기로 다시 열면 ‘신청 상세’다.
   const [justSubmitted] = useState(() => !staff && new URLSearchParams(window.location.search).get('done') === '1');
   useEffect(() => {
     if (justSubmitted) window.history.replaceState(window.history.state, '', window.location.pathname);
   }, [justSubmitted]);
-  const showCompletion = justSubmitted && submission?.latest && submission.status === 'SUBMITTED';
+  const showCompletion = justSubmitted && submission?.latest && submission.progress === 'SUBMITTED';
+  const canReview = staff && !result.loading && submission?.latest && submission.progress === 'SUBMITTED';
+  const canAccept = canReview && state.status === 'authenticated' && state.account.role === 'TOWN';
+
+  function refreshAfterConflict(message: string) {
+    setActionError(message);
+    setSelectedRevision(undefined);
+    result.reload();
+  }
+
   return (
     <div className="inner page registration-submissions">
-      <PageHead parents={[{ label: listTitle, to: listPath }]} title={staff ? siteText('모의 신청 상세', '온라인 신청 상세') : showCompletion ? '신청 완료' : '신청 상세'} />
+      <PageHead parents={[{ label: listTitle, to: listPath }]} title={staff ? '온라인 신청 상세' : showCompletion ? '시연 신청 제출 완료' : '신청 상세'} />
       {result.loading && <LoadingBlock label="제출 서류를 불러오는 중" />}
       {result.error && <ErrorBlock message={result.error.message} onRetry={result.reload} />}
+      {actionError && <FormMessage tone="error">{actionError}</FormMessage>}
       {submission && !result.error && showCompletion && <SubmissionComplete submission={submission} />}
       {submission && !result.error && (
         <>
           {/* 방금 제출했으면 접수번호·접수처·시각은 위 완료 안내에 있으므로 서류만 이어서 보인다. */}
           {showCompletion ? <h2 className="registration-submitted-docs">제출한 서류</h2> : (
-          <section className="registration-receipt" aria-label={siteText('모의 제출 정보', '제출 정보')}>
-            <div><p>{siteText('모의 제출번호', '접수번호')}</p><strong>{submission.submissionNumber}</strong></div>
-            <div><p>수신처</p><strong>{siteText('가상 통합돌봄 접수처', '통합돌봄 접수처')} · {submission.region.name}</strong></div>
+          <section className="registration-receipt" aria-label="모의 제출 정보">
+            <div><p>시연 신청번호</p><strong>{submission.submissionNumber}</strong></div>
+            <div><p>수신처</p><strong>가상 통합돌봄 접수처 · {submission.region.name}</strong></div>
             <div><p>제출 시각</p><strong>{DATE_TIME.format(new Date(submission.submittedAt))}</strong></div>
           </section>
+          )}
+          {!showCompletion && (
+            <section className="registration-form-section" aria-labelledby="submission-progress">
+              <h2 id="submission-progress">현재 진행 상황</h2>
+              <p><strong>{SUBMISSION_PROGRESS_LABEL[submission.progress]}</strong></p>
+              {submission.receivedOn && <p>시연 접수일 {submission.receivedOn}</p>}
+              <p>최근 처리 {DATE_TIME.format(new Date(submission.progressUpdatedAt))}</p>
+              {staff && submission.caseId && (
+                <Link className="krds-btn medium secondary" to={'/cases/' + submission.caseId}>
+                  업무 사례 보기 · {submission.acceptedRevision}차 접수
+                </Link>
+              )}
+            </section>
           )}
           <div className="registration-form-section">
             <div className="form-group">
@@ -199,18 +272,19 @@ export function SubmissionDetailPage({ id, audience }: { id: string; audience: S
             {!staff && submission.status === 'CHANGES_REQUESTED' && (
               <Link className="krds-btn medium primary" to={listPath + '/' + id + '/revise'}>보완 신청서 작성</Link>
             )}
-            {staff && submission.latest && submission.status === 'SUBMITTED' && (
-              <CorrectionForm key={submission.revision} submission={submission} onSaved={result.setData} />
+            {canReview && (
+              <CorrectionForm key={submission.revision} submission={submission} onConflict={refreshAfterConflict}
+                onSaved={(updated) => { setActionError(null); result.setData(updated); }} />
             )}
           </div>
           {staff && (submission.evidenceSource
             ? <VerificationPanel key={submission.revision} id={submission.id} revision={submission.revision}
-                latest={submission.latest} sample={submission.form.evidenceSample ?? null} />
-            : <p className="registration-verification-empty">{siteText('첨부된 OCR 대조용 가상 증빙이 없습니다.', '첨부된 자동 대조용 증빙이 없습니다.')}</p>)}
+                latest={submission.latest && !submission.caseId} sample={submission.form.evidenceSample ?? null} />
+            : <p className="registration-verification-empty">첨부된 OCR 대조용 가상 증빙이 없습니다.</p>)}
           {!staff && submission.evidenceSource && (
-            <p className="registration-verification-empty">{siteText('제출한 가상 증빙', '제출한 증빙')} ·{' '}
+            <p className="registration-verification-empty">제출한 가상 증빙 ·{' '}
               <a className="registration-text-link" href={evidenceUrl(submission.id, submission.revision)} target="_blank" rel="noreferrer">
-                {submission.form.evidenceSample ? EVIDENCE_SAMPLES[submission.form.evidenceSample] : siteText('첨부한 가상 증빙 사진', '첨부한 증빙 사진')} (새 창)
+                {submission.form.evidenceSample ? EVIDENCE_SAMPLES[submission.form.evidenceSample] : '첨부한 가상 증빙 사진'} (새 창)
               </a>
             </p>
           )}
@@ -221,6 +295,7 @@ export function SubmissionDetailPage({ id, audience }: { id: string; audience: S
             }} />
             <SubmittedValues form={submission.form} />
           </div>
+          {canAccept && <AcceptForm key={submission.revision} submission={submission} onConflict={refreshAfterConflict} />}
           <div className="registration-actions">
             <Link className="krds-btn medium secondary" to={listPath}>{listTitle}으로</Link>
           </div>

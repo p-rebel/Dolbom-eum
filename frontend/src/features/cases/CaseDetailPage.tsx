@@ -27,7 +27,6 @@ import { Link } from '../../router';
 import { AssessmentForm, ScreeningForm } from './RecordForms';
 import { PlanDraftForm } from './PlanDraftForm';
 import { ConfirmPlanForm, DeliveryForm, LinkageForm, MonitoringForm, MonitoringReviewForm, NoticeForm } from './WorkflowForms';
-import { siteText } from '../../siteConfig';
 
 const SECTIONS = [
   { id: 'section-receipt', title: '접수·조사' },
@@ -125,6 +124,12 @@ export function CaseDetailPage({ caseId }: { caseId: string }) {
             <dd>{detail.version}</dd>
           </div>
         </dl>
+        {detail.sourceApplication && (
+          <Link className="krds-btn medium secondary"
+            to={`/intake/${detail.sourceApplication.id}?revision=${detail.sourceApplication.revision}`}>
+            원본 신청서 보기 · {detail.sourceApplication.revision}차
+          </Link>
+        )}
       </section>
 
       {notice && <FormMessage tone={notice.tone}>{notice.text}</FormMessage>}
@@ -139,7 +144,7 @@ export function CaseDetailPage({ caseId }: { caseId: string }) {
         </h2>
         <dl className="info-list info-table">
           <div>
-            <dt>{siteText('가상 대상자', '대상자')}</dt>
+            <dt>가상 대상자</dt>
             <dd>{detail.profile.beneficiaryName}</dd>
           </div>
           <div>

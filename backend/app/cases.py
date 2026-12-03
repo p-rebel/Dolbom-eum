@@ -5,14 +5,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any, Literal
+from uuid import uuid4
 
-from .api.sessions import DemoProfile, Region
+from .api.sessions import CaseProfile, Region
 from .auth import Account, CamelModel
 from .errors import ApiError
 
@@ -128,8 +130,15 @@ class CaseSummary(CamelModel):
     region: Region
 
 
+class CaseSourceApplication(CamelModel):
+    id: str
+    revision: int
+    submission_number: str
+
+
 class CaseDetail(CaseSummary):
-    profile: DemoProfile
+    profile: CaseProfile
+    source_application: CaseSourceApplication | None = None
     notice_method: str
     evidence_checked: bool
     screening: Screening | None
@@ -166,8 +175,52 @@ def case_timestamp() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def request_hash(body: CamelModel) -> str:
+    canonical = json.dumps(
+        body.model_dump(by_alias=True), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def create_case(
+    conn: sqlite3.Connection, *, account: Account, profile: CaseProfile, received_on: str,
+    notice_method: str, digest: str, idempotency_key: str | None = None,
+    source_application: CaseSourceApplication | None = None,
+) -> CaseDetail:
+    """Create the case and its first event inside the caller's write transaction."""
+    seq = conn.execute("SELECT coalesce(max(receipt_seq), 0) + 1 FROM cases").fetchone()[0]
+    case_id = str(uuid4())
+    now = case_timestamp()
+    receipt_number = source_application.submission_number if source_application else f"DEMO-{seq:04d}"
+    conn.execute(
+        """INSERT INTO cases (
+               id, receipt_seq, receipt_number, profile_code, source_application_id, source_application_revision,
+               profile_snapshot, district_code, town_code, created_by, idempotency_key, request_hash,
+               received_on, notice_method, evidence_checked, status, version, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'RECEIVED', 1, ?, ?)""",
+        (
+            case_id, seq, receipt_number, profile.code,
+            source_application.id if source_application else None,
+            source_application.revision if source_application else None,
+            profile.model_dump_json(by_alias=True), profile.region.district_code, profile.region.town_code,
+            account.id, idempotency_key, digest, received_on, notice_method, now, now,
+        ),
+    )
+    conn.execute(
+        """INSERT INTO case_events (
+               id, case_id, action, from_status, to_status, actor_account_id, actor_display_name,
+               actor_role, recorded_at, version, summary
+           ) VALUES (?, ?, 'RECEIVE', NULL, 'RECEIVED', ?, ?, ?, ?, 1, ?)""",
+        (
+            str(uuid4()), case_id, account.id, account.display_name, account.role, now,
+            "온라인 신청 접수" if source_application else "신청 접수",
+        ),
+    )
+    return load_case_detail(conn, accessible_case(conn, case_id, account), account)
+
+
 def case_summary(row: sqlite3.Row) -> CaseSummary:
-    profile = DemoProfile.model_validate(json.loads(row["profile_snapshot"]))
+    profile = CaseProfile.model_validate_json(row["profile_snapshot"])
     return CaseSummary(
         id=row["id"],
         receipt_number=row["receipt_number"],
@@ -285,7 +338,11 @@ def load_case_detail(conn: sqlite3.Connection, case_row: sqlite3.Row, account: A
     summary = case_summary(case_row)
     return CaseDetail(
         **summary.model_dump(),
-        profile=DemoProfile.model_validate(json.loads(case_row["profile_snapshot"])),
+        profile=CaseProfile.model_validate_json(case_row["profile_snapshot"]),
+        source_application=CaseSourceApplication(
+            id=case_row["source_application_id"], revision=case_row["source_application_revision"],
+            submission_number=case_row["receipt_number"],
+        ) if case_row["source_application_id"] is not None else None,
         notice_method=case_row["notice_method"],
         evidence_checked=bool(case_row["evidence_checked"]),
         screening=Screening(**dict(screening)) if screening else None,
