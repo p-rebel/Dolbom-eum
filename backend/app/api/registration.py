@@ -12,9 +12,10 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import Field, StrictBool, StrictInt, StringConstraints
+from pydantic import Field, StrictBool, StrictInt, StringConstraints, field_validator
 
 from ..auth import Account, CamelModel, current_account, require_role
+from ..cases import CaseSourceApplication, CaseStatus, create_case, request_hash
 from ..db import get_connection, write_transaction
 from ..errors import ApiError
 from ..registration import REGIONS, ApplicationForm, Beneficiary, SignedApplicationForm, SubmissionRegion
@@ -23,6 +24,7 @@ from ..registration_photo import ApplicationSubmission, uploaded_photo
 from ..registration_verification import (
     ManualReview, Observations, ReviewRequest, Verification, compare, compare_evidence, evidence_image,
 )
+from .sessions import CaseProfile, Region
 
 router = APIRouter()
 DocumentKind = Literal["application", "privacy-consent"]
@@ -32,6 +34,21 @@ _MAX_REVISION = (1 << 63) - 1
 RevisionNumber = Annotated[StrictInt, Field(ge=1, le=_MAX_REVISION)]
 _LATEST = """coalesce((SELECT max(r.supersedes) + 1
                         FROM mock_application_resubmissions r WHERE r.application_id = a.id), 1)"""
+
+SubmissionProgress = Literal[
+    "SUBMITTED", "CHANGES_REQUESTED", "RECEIVED", "ASSESSMENT", "PLANNING",
+    "SERVICE_TRACKING", "MONITORING", "ASSESSMENT_COMPLETE",
+]
+_CASE_PROGRESS: dict[CaseStatus, SubmissionProgress] = {
+    "RECEIVED": "RECEIVED",
+    "SCREENED": "ASSESSMENT",
+    "ASSESSED": "PLANNING",
+    "PLAN_DRAFTED": "PLANNING",
+    "PLAN_CONFIRMED": "PLANNING",
+    "SERVICE_TRACKING": "SERVICE_TRACKING",
+    "FIRST_MONITORING_RECORDED": "MONITORING",
+    "NOT_ELIGIBLE": "ASSESSMENT_COMPLETE",
+}
 
 
 class SubmissionSummary(CamelModel):
@@ -43,6 +60,9 @@ class SubmissionSummary(CamelModel):
     region: SubmissionRegion
     revision: int
     status: Literal["SUBMITTED", "CHANGES_REQUESTED"]
+    progress: SubmissionProgress
+    progress_updated_at: str
+    received_on: str | None = None
 
 
 class Revision(CamelModel):
@@ -53,6 +73,23 @@ class Revision(CamelModel):
 class CorrectionRequest(CamelModel):
     revision: RevisionNumber
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class AcceptRequest(CamelModel):
+    revision: RevisionNumber
+    evidence_checked: StrictBool
+
+    @field_validator("evidence_checked")
+    @classmethod
+    def _evidence_required(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("제출 서류와 필요한 가상 증빙을 확인해 주세요.")
+        return value
+
+
+class AcceptedSubmission(CamelModel):
+    case_id: str
+    receipt_number: str
 
 
 class Resubmission(ApplicationSubmission):
@@ -73,6 +110,11 @@ class Submission(SubmissionSummary):
     revisions: list[Revision]
 
 
+class StaffSubmission(Submission):
+    case_id: str | None = None
+    accepted_revision: int | None = None
+
+
 class SubmissionPage(CamelModel):
     items: list[SubmissionSummary]
     page: int
@@ -81,6 +123,15 @@ class SubmissionPage(CamelModel):
 
 
 def _summary(row: sqlite3.Row, form: ApplicationForm) -> SubmissionSummary:
+    if row["case_id"] is not None:
+        progress = _CASE_PROGRESS[row["case_status"]]
+        progress_updated_at = row["case_updated_at"]
+    elif row["current_correction_at"] is not None:
+        progress = "CHANGES_REQUESTED"
+        progress_updated_at = row["current_correction_at"]
+    else:
+        progress = "SUBMITTED"
+        progress_updated_at = row["latest_submitted_at"]
     return SubmissionSummary(
         id=row["id"],
         submission_number=row["submission_number"],
@@ -90,6 +141,9 @@ def _summary(row: sqlite3.Row, form: ApplicationForm) -> SubmissionSummary:
         region=REGIONS[row["town_code"]],
         revision=row["revision"],
         status="CHANGES_REQUESTED" if row["revision"] == row["latest_revision"] and row["reason"] else "SUBMITTED",
+        progress=progress,
+        progress_updated_at=progress_updated_at,
+        received_on=row["received_on"],
     )
 
 
@@ -117,9 +171,16 @@ def _scope(account: Account) -> tuple[str, tuple[str | None, ...]]:
 
 _SUBMISSIONS = f"""SELECT a.id, a.submission_number, a.town_code, v.revision, v.submitted_at,
                           v.form_snapshot, v.image IS NOT NULL AS has_evidence,
-                          c.reason, {_LATEST} AS latest_revision
+                          c.reason, {_LATEST} AS latest_revision, lc.requested_at AS current_correction_at,
+                          coalesce((SELECT r.submitted_at FROM mock_application_resubmissions r
+                                    WHERE r.application_id = a.id ORDER BY r.supersedes DESC LIMIT 1),
+                                   a.submitted_at) AS latest_submitted_at,
+                          k.id AS case_id, k.source_application_revision AS accepted_revision,
+                          k.status AS case_status, k.updated_at AS case_updated_at, k.received_on
                    FROM mock_applications a JOIN mock_application_versions v ON v.id = a.id
-                   LEFT JOIN mock_application_corrections c ON c.application_id = a.id AND c.revision = v.revision"""
+                   LEFT JOIN mock_application_corrections c ON c.application_id = a.id AND c.revision = v.revision
+                   LEFT JOIN mock_application_corrections lc ON lc.application_id = a.id AND lc.revision = {_LATEST}
+                   LEFT JOIN cases k ON k.source_application_id = a.id"""
 
 
 def _find(conn: sqlite3.Connection, account: Account, application_id: str, revision: int | None = None) -> sqlite3.Row:
@@ -138,6 +199,11 @@ def _request_key(request: Request) -> str:
     if key is None or not _REQUEST_KEY.fullmatch(key):
         raise ApiError(422, "VALIDATION_ERROR", "요청 키를 확인해 주세요.", "Idempotency-Key")
     return key
+
+
+def _require_unaccepted(row: sqlite3.Row) -> None:
+    if row["case_id"] is not None:
+        raise ApiError(409, "INVALID_TRANSITION", "접수한 제출본입니다. 업무 사례에서 진행 상황을 확인해 주세요.")
 
 
 def _evidence(conn: sqlite3.Connection, application_id: str, revision: int) -> sqlite3.Row | None:
@@ -267,6 +333,7 @@ def request_correction(
 ) -> Submission:
     with write_transaction(conn):
         current = _find(conn, account, application_id)
+        _require_unaccepted(current)
         if current["revision"] != body.revision or (current["reason"] and current["reason"] != body.reason):
             raise ApiError(409, "VERSION_CONFLICT", "신청이 변경되었습니다. 최신 제출본을 확인해 주세요.")
         if not current["reason"]:
@@ -276,6 +343,45 @@ def request_correction(
                 (application_id, body.revision, body.reason, account.id, datetime.now(UTC).isoformat(timespec="seconds")),
             )
         return _detail(conn, _find(conn, account, application_id))
+
+
+@router.post("/intake/{application_id}/accept", status_code=201, response_model=AcceptedSubmission)
+def accept_submission(
+    application_id: str,
+    body: AcceptRequest,
+    response: Response,
+    account: Account = Depends(require_role("TOWN")),
+    conn: sqlite3.Connection = Depends(get_connection),
+) -> AcceptedSubmission:
+    with write_transaction(conn):
+        current = _find(conn, account, application_id)
+        if current["case_id"] is not None:
+            if current["accepted_revision"] != body.revision:
+                raise ApiError(409, "VERSION_CONFLICT", "접수한 제출본을 확인해 주세요.")
+            response.status_code = 200
+            return AcceptedSubmission(case_id=current["case_id"], receipt_number=current["submission_number"])
+        if current["revision"] != body.revision:
+            raise ApiError(409, "VERSION_CONFLICT", "신청이 변경되었습니다. 최신 제출본을 확인해 주세요.")
+        if current["reason"] is not None:
+            raise ApiError(409, "INVALID_TRANSITION", "보완 신청서가 제출된 뒤 접수할 수 있습니다.")
+
+        form = ApplicationForm.model_validate_json(current["form_snapshot"])
+        region = REGIONS[current["town_code"]]
+        applicant_name = (form.applicant or form.beneficiary).name
+        profile = CaseProfile(
+            beneficiary_name=form.beneficiary.name,
+            applicant_name=applicant_name,
+            notice_recipient_name=form.beneficiary.name if form.notice_recipient == "BENEFICIARY" else applicant_name,
+            region=Region(district_code=region.district_code, town_code=region.code, sido=region.sido, sigungu=region.sigungu),
+        )
+        case = create_case(
+            conn, account=account, profile=profile, received_on=datetime.now(_SEOUL).date().isoformat(),
+            notice_method=form.notice_method, digest=request_hash(body),
+            source_application=CaseSourceApplication(
+                id=current["id"], revision=current["revision"], submission_number=current["submission_number"],
+            ),
+        )
+        return AcceptedSubmission(case_id=case.id, receipt_number=case.receipt_number)
 
 
 @router.post("/applications/{application_id}/revisions", status_code=201, response_model=Submission)
@@ -309,6 +415,7 @@ def resubmit(
             _check_retry(existing, digest)
             response.status_code = 200
             return _detail(conn, _find(conn, account, application_id, body.revision + 1))
+        _require_unaccepted(original)
         if original["latest_revision"] != body.revision or not original["reason"]:
             raise ApiError(409, "INVALID_TRANSITION", "최신 제출본에 보완 요청이 있을 때 다시 제출할 수 있습니다.")
         now = datetime.now(UTC)
@@ -371,16 +478,19 @@ def applicant_detail(
         return _detail(conn, _find(conn, account, application_id, revision))
 
 
-@router.get("/intake/{application_id}", response_model=Submission)
+@router.get("/intake/{application_id}", response_model=StaffSubmission)
 def inbox_detail(
     application_id: str,
     revision: int | None = Query(default=None, ge=1, le=_MAX_REVISION),
     account: Account = Depends(require_role("TOWN", "DISTRICT")),
     conn: sqlite3.Connection = Depends(get_connection),
-) -> Submission:
+) -> StaffSubmission:
     with conn:
         conn.execute("BEGIN")
-        return _detail(conn, _find(conn, account, application_id, revision))
+        row = _find(conn, account, application_id, revision)
+        return StaffSubmission(
+            **_detail(conn, row).model_dump(), case_id=row["case_id"], accepted_revision=row["accepted_revision"],
+        )
 
 
 @router.get("/applications/{application_id}/documents/{kind}", response_class=Response)
@@ -457,6 +567,7 @@ def verify_submission(
 ) -> Verification:
     with write_transaction(conn):
         application = _find(conn, account, application_id)
+        _require_unaccepted(application)
         if revision is not None and revision != application["revision"]:
             raise ApiError(409, "VERSION_CONFLICT", "최신 제출본을 확인해 주세요.")
         if not application["has_evidence"]:
@@ -489,6 +600,7 @@ def save_evidence_review(
 ) -> Verification:
     with write_transaction(conn):
         application = _find(conn, account, application_id)
+        _require_unaccepted(application)
         verification = _latest_attempt(conn, application_id, application["revision"])
         if verification is None or verification.id != attempt_id:
             raise ApiError(409, "VERSION_CONFLICT", "더 최근 대조 결과가 있습니다. 새로 불러온 뒤 확인해 주세요.")

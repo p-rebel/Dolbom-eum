@@ -173,7 +173,8 @@ export interface AllowedAction {
 }
 
 export interface CaseDetail extends CaseSummary {
-  profile: DemoProfile;
+  profile: Omit<DemoProfile, 'code'> & { code: string | null };
+  sourceApplication?: { id: string; revision: number; submissionNumber: string } | null;
   noticeMethod: NoticeMethod;
   evidenceChecked: boolean;
   screening: Screening | null;

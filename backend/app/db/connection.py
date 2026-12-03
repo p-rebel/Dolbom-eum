@@ -10,7 +10,7 @@ from importlib import resources
 from pathlib import Path
 
 DB_PATH_ENV = "DOLBOMEUM_DB_PATH"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 BUSY_TIMEOUT_MS = 5000
 
 # 로컬 개발 기본 경로: 저장소 루트의 var/ (git 제외). 팀 서버는 환경값으로 저장소 밖 경로를 지정한다.
@@ -118,28 +118,41 @@ def init_db(path: Path | str | None = None, *, reset: bool = False) -> Path:
                 CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp'));
             """
         restore = ""
-        if 1 <= current < 5:
+        if 1 <= current < SCHEMA_VERSION:
             # Keep foreign-key names pointing to the replacement tables during the rebuild.
             conn.execute("PRAGMA foreign_keys = OFF")
             conn.execute("PRAGMA legacy_alter_table = ON")
-            tables = ("cases", "screenings", "assessments", "monitorings", "case_events")
+            tables = ("cases",)
+            if current < 5:
+                tables += ("screenings", "assessments", "monitorings", "case_events")
             for table in tables:
                 migration += f"ALTER TABLE {table} RENAME TO {table}_previous;\n"
-            if current >= 3:
+            restore = """
+                INSERT INTO cases (
+                    id, receipt_seq, receipt_number, profile_code, profile_snapshot, district_code, town_code,
+                    created_by, idempotency_key, request_hash, received_on, notice_method, evidence_checked,
+                    status, version, created_at, updated_at
+                )
+                SELECT id, receipt_seq, receipt_number, profile_code, profile_snapshot, district_code, town_code,
+                       created_by, idempotency_key, request_hash, received_on, notice_method, evidence_checked,
+                       status, version, created_at, updated_at
+                FROM cases_previous;
+            """
+            if 3 <= current < 5:
                 migration += """
                     ALTER TABLE mock_verification_attempts ADD COLUMN revision
                         INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1);
                 """
-            restore = """
-                INSERT INTO cases SELECT * FROM cases_previous;
-                INSERT INTO screenings SELECT * FROM screenings_previous;
-                INSERT INTO assessments (case_id, assessed_on, result_received_on, outcome)
-                    SELECT * FROM assessments_previous;
-                INSERT INTO monitorings
-                    (case_id, monitored_on, method, condition, review_needed, review_reason, observations)
-                    SELECT * FROM monitorings_previous;
-                INSERT INTO case_events SELECT * FROM case_events_previous;
-            """
+            if current < 5:
+                restore += """
+                    INSERT INTO screenings SELECT * FROM screenings_previous;
+                    INSERT INTO assessments (case_id, assessed_on, result_received_on, outcome)
+                        SELECT * FROM assessments_previous;
+                    INSERT INTO monitorings
+                        (case_id, monitored_on, method, condition, review_needed, review_reason, observations)
+                        SELECT * FROM monitorings_previous;
+                    INSERT INTO case_events SELECT * FROM case_events_previous;
+                """
             restore += "".join(f"DROP TABLE {table}_previous;\n" for table in reversed(tables))
             restore += """
                 CREATE INDEX IF NOT EXISTS ix_cases_town_list ON cases (town_code, received_on DESC, id);

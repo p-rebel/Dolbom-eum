@@ -179,12 +179,13 @@ interface CheckboxFieldProps {
   id: string;
   label: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
   error?: string;
   inputRef?: Ref<HTMLInputElement>;
 }
 
-export function CheckboxField({ id, label, checked, onChange, error, inputRef }: CheckboxFieldProps) {
+export function CheckboxField({ id, label, checked, disabled, onChange, error, inputRef }: CheckboxFieldProps) {
   return (
     <div className="form-group">
       <div className={['form-conts', error && 'is-error'].filter(Boolean).join(' ')}>
@@ -195,6 +196,7 @@ export function CheckboxField({ id, label, checked, onChange, error, inputRef }:
               type="checkbox"
               id={id}
               checked={checked}
+              disabled={disabled}
               onChange={(event) => onChange(event.target.checked)}
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? `${id}-error` : undefined}

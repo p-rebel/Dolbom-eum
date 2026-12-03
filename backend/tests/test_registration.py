@@ -1,5 +1,7 @@
 from base64 import b64decode, b64encode
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -176,7 +178,9 @@ def test_submitted_forms_are_visible_only_to_owner_and_jurisdiction(db_file):
 
         assert login(staff, "demo-town-a", "staff").status_code == 200
         assert staff.get("/api/v1/intake").json()["items"][0]["id"] == detail["id"]
-        assert staff.get(f"/api/v1/intake/{detail['id']}").json() == detail
+        assert staff.get(f"/api/v1/intake/{detail['id']}").json() == {
+            **detail, "caseId": None, "acceptedRevision": None,
+        }
         assert staff.get("/api/v1/cases").json()["total"] == 0
         for kind in ("application", "privacy-consent"):
             url = f"/api/v1/applications/{detail['id']}/documents/{kind}"
@@ -240,6 +244,114 @@ def test_correction_reuses_number_and_preserves_both_pdf_versions(db_file):
             assert owner.get(f"{path}/documents/{kind}?revision=1").content == original_pdfs[kind]
             new_pdf = owner.get(f"{path}/documents/{kind}?revision=2").content
             assert "가상 A시 돌봄로 30" in PdfReader(BytesIO(new_pdf)).pages[0].extract_text()
+
+
+def test_accepts_latest_submission_once_and_shares_progress_with_owner(db_file):
+    with TestClient(app) as owner, TestClient(app) as town, TestClient(app) as second_town, TestClient(app) as other:
+        for client, username, audience in (
+            (owner, "demo-applicant-a", "applicant"),
+            (town, "demo-town-a", "staff"),
+            (second_town, "demo-town-a", "staff"),
+            (other, "demo-town-a2", "staff"),
+        ):
+            assert login(client, username, audience).status_code == 200
+
+        first = owner.post("/api/v1/applications", json=FORM, headers={**ORIGIN, "Idempotency-Key": "online"}).json()
+        application_id = first["id"]
+        owner_path = f"/api/v1/applications/{application_id}"
+        inbox_path = f"/api/v1/intake/{application_id}"
+        accept_path = inbox_path + "/accept"
+        receipt_number = first["submissionNumber"]
+        confirmation = {"revision": 1, "evidenceChecked": True}
+        assert first["progress"] == "SUBMITTED"
+        assert owner.post(accept_path, json=confirmation, headers=ORIGIN).status_code == 403
+        assert other.post(accept_path, json=confirmation, headers=ORIGIN).status_code == 404
+        assert town.post(accept_path, json={**confirmation, "evidenceChecked": False}, headers=ORIGIN).status_code == 422
+
+        correction = {"revision": 1, "reason": "가상 주소를 확인해 주세요."}
+        assert town.post(inbox_path + "/corrections", json=correction, headers=ORIGIN).status_code == 200
+        assert owner.get(owner_path).json()["progress"] == "CHANGES_REQUESTED"
+        assert town.post(accept_path, json=confirmation, headers=ORIGIN).status_code == 409
+        assert town.get("/api/v1/cases").json()["total"] == 0
+
+        revised = {**FORM, "revision": 1, "noticeMethod": "MAIL", "noticeRecipient": "BENEFICIARY"}
+        resubmit_headers = {**ORIGIN, "Idempotency-Key": "online-revised"}
+        second = owner.post(owner_path + "/revisions", json=revised, headers=resubmit_headers)
+        assert second.status_code == 201, second.text
+        assert second.json()["progress"] == "SUBMITTED"
+        assert town.post(accept_path, json=confirmation, headers=ORIGIN).status_code == 409
+
+        barrier = Barrier(2)
+
+        def accept(client):
+            barrier.wait(timeout=10)
+            return client.post(accept_path, json={**confirmation, "revision": 2}, headers=ORIGIN)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            one, two = executor.map(accept, (town, second_town))
+        assert sorted((one.status_code, two.status_code)) == [200, 201], (one.text, two.text)
+        assert one.json() == two.json()
+        accepted = one.json()
+        assert accepted["receiptNumber"] == receipt_number
+
+        case_path = f"/api/v1/cases/{accepted['caseId']}"
+        case = town.get(case_path).json()
+        assert case["sourceApplication"] == {"id": application_id, "revision": 2, "submissionNumber": receipt_number}
+        assert case["profile"]["noticeRecipientName"] == FORM["beneficiary"]["name"]
+        assert case["noticeMethod"] == "MAIL"
+        assert case["status"] == "RECEIVED" and case["version"] == 1
+        assert len(case["events"]) == 1 and case["events"][0]["action"] == "RECEIVE"
+        assert town.get("/api/v1/cases").json()["total"] == 1
+        assert town.get(inbox_path).json()["caseId"] == accepted["caseId"]
+        assert owner.get(case_path).status_code == 403
+        assert town.post(
+            inbox_path + "/corrections", json={**correction, "revision": 2}, headers=ORIGIN,
+        ).status_code == 409
+        assert owner.post(owner_path + "/revisions", json=revised, headers=resubmit_headers).status_code == 200
+
+        summary = owner.get("/api/v1/applications").json()["items"][0]
+        assert summary["progress"] == "RECEIVED" and summary["receivedOn"] == case["receivedOn"]
+        record = town.put(case_path + "/screening", headers=ORIGIN, json={
+            "version": 1, "screenedOn": case["receivedOn"], "method": "PHONE", "outcome": "LOCAL_ASSESSMENT_REQUIRED",
+        })
+        assert record.status_code == 200, record.text
+        detail = owner.get(owner_path + "?revision=1").json()
+        assert detail["progress"] == "ASSESSMENT" and detail["submissionNumber"] == receipt_number
+        assert detail["revision"] == 1 and detail["form"] == first["form"]
+        assert "caseId" not in detail and "events" not in detail
+
+
+def test_second_demo_region_can_reach_district_assessment(db_file):
+    with TestClient(app) as owner, TestClient(app) as town, TestClient(app) as district:
+        assert login(owner, "demo-applicant-b", "applicant").status_code == 200
+        assert login(town, "demo-town-b", "staff").status_code == 200
+        assert login(district, "demo-district-b", "staff").status_code == 200
+        response = owner.post(
+            "/api/v1/applications", json={**FORM, "regionCode": "DEMO-B-1"},
+            headers={**ORIGIN, "Idempotency-Key": "online-region-b"},
+        )
+        assert response.status_code == 201, response.text
+        application_path = f"/api/v1/applications/{response.json()['id']}"
+        accept_path = f"/api/v1/intake/{response.json()['id']}/accept"
+        request = {"revision": 1, "evidenceChecked": True}
+        assert district.post(accept_path, json=request, headers=ORIGIN).status_code == 403
+        accepted = town.post(accept_path, json=request, headers=ORIGIN)
+        assert accepted.status_code == 201, accepted.text
+        case_path = f"/api/v1/cases/{accepted.json()['caseId']}"
+        case = district.get(case_path).json()
+        date = case["receivedOn"]
+        assert case["region"]["sigungu"] == "진천군"
+        assert town.put(case_path + "/screening", headers=ORIGIN, json={
+            "version": 1, "screenedOn": date, "method": "PHONE", "outcome": "LOCAL_ASSESSMENT_REQUIRED",
+        }).status_code == 200
+        reason = "가상 내부 판정 메모"
+        assert district.put(case_path + "/assessment", headers=ORIGIN, json={
+            "version": 2, "assessedOn": date, "resultReceivedOn": date,
+            "outcome": "NOT_ELIGIBLE", "route": "LOCAL", "reason": reason,
+        }).status_code == 200
+        detail = owner.get(application_path)
+        assert detail.json()["progress"] == "ASSESSMENT_COMPLETE"
+        assert reason not in detail.text
 
 
 def test_login_audience_and_evidence_are_checked_before_submission(db_file):

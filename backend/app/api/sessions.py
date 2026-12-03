@@ -42,12 +42,16 @@ class Region(CamelModel):
     sigungu: str
 
 
-class DemoProfile(CamelModel):
-    code: str
+class CaseProfile(CamelModel):
+    code: str | None = None
     beneficiary_name: str
     applicant_name: str
     notice_recipient_name: str
     region: Region
+
+
+class DemoProfile(CaseProfile):
+    code: str
 
 
 class DemoProfileList(CamelModel):

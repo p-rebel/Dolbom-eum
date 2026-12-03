@@ -47,6 +47,16 @@ export interface SubmissionRegion {
   districtCode: string;
   name: string;
 }
+export const SUBMISSION_PROGRESS_LABEL = {
+  SUBMITTED: '제출 완료 · 담당자 확인 대기',
+  CHANGES_REQUESTED: '보완 요청',
+  RECEIVED: '시연 접수 완료',
+  ASSESSMENT: '조사·판정 중',
+  PLANNING: '지원계획 수립·안내',
+  SERVICE_TRACKING: '서비스 연계·제공 중',
+  MONITORING: '모니터링 진행 중',
+  ASSESSMENT_COMPLETE: '판정 완료',
+} as const;
 export interface SubmissionSummary {
   id: string;
   submissionNumber: string;
@@ -56,6 +66,9 @@ export interface SubmissionSummary {
   region: SubmissionRegion;
   revision: number;
   status: 'SUBMITTED' | 'CHANGES_REQUESTED';
+  progress: keyof typeof SUBMISSION_PROGRESS_LABEL;
+  progressUpdatedAt: string;
+  receivedOn: string | null;
 }
 export interface Submission extends SubmissionSummary {
   form: ApplicationForm;
@@ -63,6 +76,8 @@ export interface Submission extends SubmissionSummary {
   correctionReason: string | null;
   latest: boolean;
   revisions: { revision: number; submittedAt: string }[];
+  caseId?: string | null;
+  acceptedRevision?: number | null;
 }
 export interface FormPreviews {
   application: string;
@@ -172,6 +187,11 @@ export function getSubmission(audience: SubmissionAudience, id: string, signal: 
 export function requestCorrection(id: string, revision: number, reason: string) {
   return apiRequest<Submission>(`/intake/${encodeURIComponent(id)}/corrections`, {
     method: 'POST', body: { revision, reason },
+  });
+}
+export function acceptSubmission(id: string, revision: number) {
+  return apiRequest<{ caseId: string; receiptNumber: string }>(`/intake/${encodeURIComponent(id)}/accept`, {
+    method: 'POST', body: { revision, evidenceChecked: true },
   });
 }
 

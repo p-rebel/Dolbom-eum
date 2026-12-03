@@ -37,9 +37,18 @@ class SubmissionRegion(CamelModel):
     name: str
 
 
+class ApplicationRegion(SubmissionRegion):
+    sido: str
+    sigungu: str
+
+
 REGIONS = {
-    "DEMO-A-1": SubmissionRegion(code="DEMO-A-1", district_code="DEMO-A", name="가상 A시 A-1동"),
-    "DEMO-B-1": SubmissionRegion(code="DEMO-B-1", district_code="DEMO-B", name="가상 B시 B-1동"),
+    "DEMO-A-1": ApplicationRegion(
+        code="DEMO-A-1", district_code="DEMO-A", name="가상 A시 A-1동", sido="충청북도", sigungu="음성군",
+    ),
+    "DEMO-B-1": ApplicationRegion(
+        code="DEMO-B-1", district_code="DEMO-B", name="가상 B시 B-1동", sido="충청북도", sigungu="진천군",
+    ),
 }
 
 
