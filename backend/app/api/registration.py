@@ -221,7 +221,7 @@ def _submission_content(
     photo = uploaded_photo(body.evidence_photo) if body.evidence_photo is not None else None
     if retained is not None:
         photo = (retained["image"], retained["media_type"])
-    excluded = {"signatures", "evidence_photo", "revision", "retain_evidence"}
+    excluded = {"signatures", "draft_token", "evidence_photo", "revision", "retain_evidence"}
     if body.evidence_sample is None:
         excluded.add("evidence_sample")
     snapshot = body.model_dump_json(by_alias=True, exclude=excluded)
@@ -321,6 +321,11 @@ def submit(
                 "INSERT INTO mock_application_evidence (application_id, image, media_type) VALUES (?, ?, ?)",
                 (application_id, *photo),
             )
+        # A later draft saved in a second tab belongs to a different editing session.
+        conn.execute(
+            "DELETE FROM application_drafts WHERE owner_id = ? AND slot = 'new' AND token = ?",
+            (account.id, body.draft_token),
+        )
         return _detail(conn, _find(conn, account, application_id))
 
 
@@ -428,12 +433,35 @@ def resubmit(
             (application_id, body.revision, now.isoformat(timespec="seconds"), key, digest,
              snapshot, application, consent, *(photo or (None, None))),
         )
+        conn.execute("DELETE FROM application_drafts WHERE owner_id = ? AND slot = ?", (account.id, application_id))
         return _detail(conn, _find(conn, account, application_id))
 
 
-def _list(conn: sqlite3.Connection, account: Account, page: int, page_size: int) -> SubmissionPage:
+InboxFilter = Literal["SUBMITTED", "CHANGES_REQUESTED", "ACCEPTED"]
+
+
+def _list(
+    conn: sqlite3.Connection, account: Account, page: int, page_size: int,
+    q: str = "", status: InboxFilter | None = None,
+) -> SubmissionPage:
     where, params = _scope(account)
-    total = conn.execute(f"SELECT count(*) FROM mock_applications a WHERE {where}", params).fetchone()[0]
+    # Match the latest revision before counting or paginating. instr treats % and _ literally.
+    if term := q.strip():
+        where += """ AND (instr(lower(a.submission_number), lower(?)) > 0
+                         OR instr(lower(json_extract(v.form_snapshot, '$.beneficiary.name')), lower(?)) > 0)"""
+        params += (term, term)
+    if status:
+        where += " AND " + {
+            "SUBMITTED": "k.id IS NULL AND c.application_id IS NULL",
+            "CHANGES_REQUESTED": "c.application_id IS NOT NULL AND k.id IS NULL",
+            "ACCEPTED": "k.id IS NOT NULL",
+        }[status]
+    if q.strip() or status:
+        total = conn.execute(
+            f"SELECT count(*) FROM ({_SUBMISSIONS} WHERE {where} AND v.revision = {_LATEST})", params,
+        ).fetchone()[0]
+    else:
+        total = conn.execute(f"SELECT count(*) FROM mock_applications a WHERE {where}", params).fetchone()[0]
     offset = (page - 1) * page_size
     rows = [] if offset >= total else conn.execute(
         f"""{_SUBMISSIONS} WHERE {where} AND v.revision = {_LATEST}
@@ -458,12 +486,14 @@ def applicant_submissions(
 
 @router.get("/intake", response_model=SubmissionPage)
 def inbox(
+    q: str = Query("", max_length=80),
+    status: InboxFilter | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(15, ge=1, le=50, alias="pageSize"),
     account: Account = Depends(require_role("TOWN", "DISTRICT")),
     conn: sqlite3.Connection = Depends(get_connection),
 ) -> SubmissionPage:
-    return _list(conn, account, page, page_size)
+    return _list(conn, account, page, page_size, q, status)
 
 
 @router.get("/applications/{application_id}", response_model=Submission)

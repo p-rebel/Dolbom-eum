@@ -162,8 +162,11 @@ def test_relogin_issues_new_session_and_revokes_previous(client):
     login(client)
     second = client.cookies.get("dolbom_session")
     assert first != second
-    client.cookies.set("dolbom_session", first, path="/api/v1")
-    assert client.get("/api/v1/session").status_code == 401
+    assert client.get("/api/v1/session").status_code == 200
+    # Do not send two cookies of the same name with different domain scopes.
+    client.cookies.clear()
+    stale = client.get("/api/v1/session", headers={"Cookie": f"dolbom_session={first}"})
+    assert stale.status_code == 401
 
 
 def test_secure_cookie_when_enabled(client, monkeypatch):

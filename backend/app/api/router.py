@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from .application_drafts import router as application_drafts_router
 from .case_workflow import router as case_workflow_router
 from .cases import router as cases_router
 from .catalog import router as catalog_router
@@ -14,3 +15,4 @@ api_router.include_router(cases_router)
 api_router.include_router(case_workflow_router)
 api_router.include_router(catalog_router)
 api_router.include_router(registration_router)
+api_router.include_router(application_drafts_router)

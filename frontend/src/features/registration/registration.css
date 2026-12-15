@@ -987,3 +987,49 @@
     gap: .6rem;
   }
 }
+
+.registration-draft,
+.registration-next-step {
+  margin-top: 1.6rem;
+  padding: 1.6rem;
+  background: #edf3fc;
+  border-radius: .8rem;
+  line-height: 1.6;
+}
+
+.registration-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.2rem;
+}
+
+.registration-draft > div {
+  flex: 1 1 38rem;
+}
+
+.registration-draft p:first-child {
+  font-weight: 700;
+  color: #073768;
+}
+
+.signature-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .8rem;
+  margin-bottom: 1.6rem;
+}
+
+.signature-modes .krds-btn[aria-pressed="true"]::before {
+  content: "✓";
+  font-weight: 700;
+}
+
+.registration-signature .form-group {
+  max-width: 48rem;
+}
+
+.registration-submissions .search-panel {
+  margin-block: 2rem;
+}

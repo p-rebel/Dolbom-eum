@@ -157,7 +157,9 @@ function route(path: string, init?: RequestInit): Response {
 
   if (pathname === '/cases' && method === 'GET') {
     const status = params.get('status');
-    const filtered = cases.filter((item) => !status || item.status === status);
+    const q = (params.get('q') ?? '').trim().toLowerCase();
+    const filtered = cases.filter((item) => (!status || item.status === status) &&
+      [item.receiptNumber, item.beneficiaryName].some((value) => value.toLowerCase().includes(q)));
     const page = Math.max(1, Number(params.get('page')) || 1);
     const pageSize = Math.max(1, Number(params.get('pageSize')) || 20);
     const items = filtered.slice((page - 1) * pageSize, page * pageSize);

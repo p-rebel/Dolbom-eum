@@ -448,6 +448,7 @@ export function MonitoringForm({ detail, ...handlers }: Props) {
   const [observations, setObservations] = useState<Record<string, ObservationInput>>({});
   const form = useSaveForm(handlers);
   const title = detail.monitoring ? `${detail.monitoring.sequence + 1}차 모니터링` : '최초 모니터링';
+  const previous = new Map(detail.monitoring?.observations.map((entry) => [entry.itemId, entry]));
   const lastObserved = minDate(detail.monitoring?.monitoredOn, ...items.map((item) => item.delivery?.observedOn));
   const previousDateLabel = detail.monitoring ? '직전 모니터링 기록일' : '마지막 제공 확인일';
   useUnsavedChanges(
@@ -554,25 +555,27 @@ export function MonitoringForm({ detail, ...handlers }: Props) {
 
       <div className="form-group">
         <h4 className="sub-title">서비스별 확인</h4>
-        <p className="text-subtle">새로 확인한 항목만 고릅니다. 고르지 않으면 기존 제공 현황을 그대로 씁니다.</p>
+        <p className="text-subtle">새로 확인한 항목만 선택하세요. 나머지는 아래에 표시된 상태와 사유를 유지합니다.</p>
         <ol className="plan-item-list">
           {items.map((item) => {
             const value = observation(item.id);
+            const last = previous.get(item.id);
+            const baseline = last ?? item.delivery;
             const needReason = value.status !== '' && REASON_REQUIRED.includes(value.status);
             return (
               <li key={item.id} className="form-stack">
                 <div>
                   <p className="plan-item-title">{orMissing(item.catalog.programName)}</p>
                   <p className="text-subtle">
-                    기존 제공 현황 · {item.delivery ? DELIVERY_STATUS_LABEL[item.delivery.status] : '기록 전'}
-                    {item.delivery?.reason ? ` · ${item.delivery.reason}` : ''}
+                    {last ? '직전 모니터링' : '기존 제공 현황'} · {baseline ? DELIVERY_STATUS_LABEL[baseline.status] : '기록 전'}
+                    {baseline?.reason ? ` · ${baseline.reason}` : ''}
                   </p>
                 </div>
                 <SelectField
                   id={`observation-${item.id}`}
                   label="모니터링 확인"
                   optional
-                  emptyOption="기존 현황과 같음"
+                  emptyOption={baseline ? `기존 상태 유지 · ${DELIVERY_STATUS_LABEL[baseline.status]}` : '기존 상태 유지'}
                   value={value.status}
                   options={DELIVERY_STATUSES.map((status) => ({ value: status, label: DELIVERY_STATUS_LABEL[status] }))}
                   onChange={(event) => setObservation(item.id, { status: event.target.value as DeliveryStatus | '' })}

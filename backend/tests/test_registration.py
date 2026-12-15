@@ -479,3 +479,114 @@ def test_invalid_or_oversized_photo_leaves_no_submission(db_file):
         )
         assert too_large.status_code == 413, too_large.text
         assert applicant.get("/api/v1/applications").json()["total"] == 0
+
+
+def test_typed_signatures_match_each_signer_and_render_in_both_documents(db_file):
+    signatures = {
+        "applicant": {"typedName": FORM["applicant"]["name"]},
+        "privacyConsent": {"typedName": FORM["caregiver"]["name"]},
+    }
+    form = {**FORM, "signatures": signatures}
+    with TestClient(app, headers=ORIGIN) as owner:
+        login(owner, "demo-applicant-a", "applicant")
+        for field in signatures:
+            wrong = {**form, "signatures": {**signatures, field: {"typedName": "가상 오입력"}}}
+            error = owner.post("/api/v1/applications/preview", json=wrong)
+            assert error.status_code == 422 and error.json()["error"]["field"] == f"signatures.{field}"
+        preview = owner.post("/api/v1/applications/preview", json=form)
+        assert preview.status_code == 200
+        response = owner.post("/api/v1/applications", json=form, headers={"Idempotency-Key": "names"})
+        assert response.status_code == 201
+        for kind, key, signer in (
+            ("application", "application", "applicant"), ("privacy-consent", "privacyConsent", "privacyConsent"),
+        ):
+            saved = owner.get(f"/api/v1/applications/{response.json()['id']}/documents/{kind}")
+            for data in (saved.content, b64decode(preview.json()[key])):
+                back = PdfReader(BytesIO(data)).pages[1].extract_text()
+                assert back.count(signatures[signer]["typedName"]) >= 2
+
+
+def test_draft_is_private_versioned_and_removed_on_success_only(db_file):
+    path = "/api/v1/application-drafts/new"
+    fields = {**FORM, "beneficiary": {**FORM["beneficiary"], "mobile": ""}, "careNeeds": []}
+    with TestClient(app, headers=ORIGIN) as owner, TestClient(app, headers=ORIGIN) as other:
+        assert owner.get(path).status_code == 401
+        login(owner, "demo-applicant-a", "applicant")
+        login(other, "demo-applicant-b", "applicant")
+        draft = owner.put(path, json={"fields": fields}).json()
+        assert draft["fields"]["beneficiary"]["mobile"] == ""
+        assert not {"confirmed", "consents", "signatures", "evidence"} & draft["fields"].keys()
+        assert owner.get(path).json() == draft
+        assert other.get(path).json() is None
+        assert owner.put(path, json={"fields": fields}).status_code == 409
+        assert owner.delete(path, params={"token": "old"}).status_code == 409
+        assert owner.delete(path, params={"token": draft["token"]}).status_code == 204
+        assert owner.get(path).json() is None
+        saved = owner.put(path, json={"fields": fields}).json()
+        current = owner.put(path, json=saved).json()
+        headers = {"Idempotency-Key": "submit"}
+        sub = {**FORM, "draftToken": current["token"]}
+        assert owner.post("/api/v1/applications", json={**sub, "signatures": None}, headers=headers).status_code == 422
+        assert owner.get(path).json() == current
+        assert owner.post("/api/v1/applications", json=sub, headers=headers).status_code == 201
+        assert owner.get(path).json() is None
+        later = owner.put(path, json={"fields": fields}).json()
+        assert owner.post("/api/v1/applications", json=sub, headers=headers).status_code == 200
+        assert owner.get(path).json() == later
+        login(other, "demo-town-a", "staff")
+        assert other.get(path).status_code == 403
+
+
+def test_intake_and_case_search_use_current_version_and_jurisdiction(db_file):
+    with TestClient(app, headers=ORIGIN) as owner, TestClient(app, headers=ORIGIN) as town, TestClient(app) as other:
+        login(owner, "demo-applicant-a", "applicant")
+        login(town, "demo-town-a", "staff")
+        login(other, "demo-town-b", "staff")
+        first = owner.post("/api/v1/applications", json=FORM, headers={"Idempotency-Key": "first"}).json()
+        owner.post("/api/v1/applications", json=FORM, headers={"Idempotency-Key": "second"})
+        inbox = "/api/v1/intake"
+        number = first["submissionNumber"].lower()
+        path = f"{inbox}/{first['id']}"
+        draft = f"/api/v1/application-drafts/{first['id']}?revision=1"
+        assert owner.put(draft, json={"fields": FORM}).status_code == 409
+        assert town.post(path + "/corrections", json={"revision": 1, "reason": "이름 확인"}).status_code == 200
+        assert owner.put(draft, json={"fields": FORM}).status_code == 200
+        assert owner.get(draft).json()["fields"]["applicationType"] == "FAMILY"
+        hits = town.get(inbox, params={"status": "CHANGES_REQUESTED", "q": number, "pageSize": 1}).json()
+        assert hits["total"] == 1 and hits["items"][0]["id"] == first["id"]
+        assert town.get(inbox, params={"q": "%"}).json()["total"] == 0
+        assert town.get(inbox, params={"status": "SUBMITTED"}).json()["total"] == 1
+        changed = {**FORM, "revision": 1, "beneficiary": {**FORM["beneficiary"], "name": "가상 변경Z"}}
+        response = owner.post(f"/api/v1/applications/{first['id']}/revisions", json=changed,
+                              headers={"Idempotency-Key": "correct"})
+        assert response.status_code == 201
+        assert owner.get(draft).status_code == 409
+        assert town.get(inbox, params={"status": "CHANGES_REQUESTED"}).json()["total"] == 0
+        assert town.post(path + "/accept", json={"revision": 2, "evidenceChecked": True}).status_code == 201
+        for url, status in ((inbox, "ACCEPTED"), ("/api/v1/cases", "RECEIVED")):
+            for term in (" 변경z ", number):
+                query = {"status": status, "q": term}
+                assert town.get(url, params=query).json()["total"] == 1
+                assert other.get(url, params=query).json()["total"] == 0
+                assert not town.get(url, params={**query, "page": 2}).json()["items"]
+        with connect(db_file) as conn:
+            assert conn.execute("SELECT count(*) FROM application_drafts").fetchone()[0] == 0
+
+
+def test_upgrade_from_v6_preserves_accepted_application_and_history(db_file):
+    with TestClient(app, headers=ORIGIN) as owner, TestClient(app, headers=ORIGIN) as town:
+        login(owner, "demo-applicant-a", "applicant")
+        login(town, "demo-town-a", "staff")
+        submitted = owner.post("/api/v1/applications", json=FORM, headers={"Idempotency-Key": "upgrade"}).json()
+        receipt = town.post(f"/api/v1/intake/{submitted['id']}/accept", json={"revision": 1, "evidenceChecked": True})
+        assert receipt.status_code == 201
+        path = f"/api/v1/cases/{receipt.json()['caseId']}"
+        before = town.get(path).json()
+        with connect(db_file) as conn:
+            conn.execute("DROP TABLE application_drafts")
+            conn.execute("PRAGMA user_version = 6")
+        init_db(db_file)
+        assert town.get(path).json() == before
+        assert owner.get("/api/v1/application-drafts/new").json() is None
+        with connect(db_file) as conn:
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

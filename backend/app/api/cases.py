@@ -90,6 +90,7 @@ class CasePage(CamelModel):
 @router.get("/cases", response_model=CasePage)
 def list_cases(
     status: CaseStatus | None = None,
+    q: str = Query("", max_length=80),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=50, alias="pageSize"),
     account: Account = Depends(require_role("TOWN", "DISTRICT")),
@@ -104,6 +105,10 @@ def list_cases(
     if status is not None:
         where += " AND status = ?"
         params.append(status)
+    if term := q.strip():
+        where += """ AND (instr(lower(receipt_number), lower(?)) > 0
+                         OR instr(lower(json_extract(profile_snapshot, '$.beneficiaryName')), lower(?)) > 0)"""
+        params.extend([term, term])
     total = conn.execute(f"SELECT count(*) FROM cases WHERE {where}", params).fetchone()[0]
     offset = (page - 1) * page_size
     # 마지막 페이지 이후는 빈 배열. 큰 page가 SQLite 정수 범위를 넘지 않도록 조회하지 않는다

@@ -20,6 +20,7 @@ _MEDIA_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 
 
 class ApplicationSubmission(SignedApplicationForm):
+    draft_token: Annotated[str, Field(max_length=36)] | None = None
     evidence_photo: Annotated[str, Field(min_length=1, max_length=MAX_ENCODED_PHOTO)] | None = None
 
 
