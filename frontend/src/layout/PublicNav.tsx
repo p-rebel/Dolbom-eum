@@ -10,7 +10,7 @@ import { useDropdownDismiss } from './useDropdownDismiss';
 const PUBLIC_MENU = [
   { to: '/', label: '통합돌봄 한눈에 보기', match: (path: string) => path === '/' },
   { to: '/apply', label: '신청 안내', match: (path: string) => path === '/apply' },
-  { to: '/apply/new', label: '신청서 작성', match: (path: string) => path === '/apply/new' || (path === '/login/applicant' && nextPath() === '/apply/new') },
+  { to: '/apply/new', label: '시연 신청서 작성', match: (path: string) => path === '/apply/new' || (path === '/login/applicant' && nextPath() === '/apply/new') },
   { to: '/my/applications', label: '내 신청 현황', match: (path: string) => path.startsWith('/my/applications') || (path === '/login/applicant' && nextPath().startsWith('/my/applications')) },
 ];
 
@@ -52,7 +52,7 @@ export function PublicMenu() {
  * 오른쪽 위 계정 영역. 정부24 상단(아이콘이 앞에 붙은 가로형 글자 버튼)을 따른다(11/16):
  * 로그인 전에는 ‘로그인’, 로그인 뒤에는 내 메뉴(정부24 ‘MyGOV’ 자리: 이름·역할·바로가기)와 ‘로그아웃’을 나란히 둔다.
  * KRDS 헤더 버튼(btn-navi)의 가로형(navi-row)을 쓴다. 세로형(아이콘 위·글자 아래)은 어색하다는 의견을 반영했다.
- * 공무원·관리자 로그인은 로그인 화면 안내 칸과 하단에서 들어간다(정부 누리집은 일반 이용자 로그인을 앞에 둔다).
+ * 담당자 시연 로그인은 로그인 화면 안내 칸과 하단에서 들어간다.
  */
 export function AccountArea({ inWorkArea = false }: { inWorkArea?: boolean }) {
   const { state, logout } = useAuth();

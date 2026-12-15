@@ -166,14 +166,16 @@ CREATE TABLE IF NOT EXISTS cases (
     id                  TEXT PRIMARY KEY,
     receipt_seq         INTEGER NOT NULL UNIQUE CHECK (receipt_seq >= 1),
     receipt_number      TEXT NOT NULL UNIQUE,
-    profile_code        TEXT NOT NULL REFERENCES demo_profiles (code),
-    -- 접수 시점의 DemoProfile 전체 (D-04 CaseDetail.profile)
+    profile_code        TEXT REFERENCES demo_profiles (code),
+    source_application_id TEXT UNIQUE REFERENCES mock_applications (id),
+    source_application_revision INTEGER CHECK (source_application_revision >= 1),
+    -- 수동 접수 프로필 또는 접수한 온라인 제출본의 업무용 사본 (D-04 CaseDetail.profile)
     profile_snapshot    TEXT NOT NULL CHECK (json_valid(profile_snapshot)),
     district_code       TEXT NOT NULL,
     town_code           TEXT NOT NULL,
     created_by          TEXT NOT NULL REFERENCES demo_accounts (id),
-    idempotency_key     TEXT NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 128),
-    -- 접수 4개 필드의 정규화 JSON SHA-256 (D-03 무결성과 저장 방식)
+    idempotency_key     TEXT CHECK (length(idempotency_key) BETWEEN 1 AND 128),
+    -- 접수 요청의 정규화 JSON SHA-256 (D-03 무결성과 저장 방식)
     request_hash        TEXT NOT NULL,
     received_on         TEXT NOT NULL CHECK (date(received_on) IS received_on),
     notice_method       TEXT NOT NULL CHECK (notice_method IN ('SMS', 'MAIL')),
@@ -185,7 +187,13 @@ CREATE TABLE IF NOT EXISTS cases (
     version             INTEGER NOT NULL CHECK (version >= 1),
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL,
-    UNIQUE (created_by, idempotency_key)
+    UNIQUE (created_by, idempotency_key),
+    CHECK (
+        (profile_code IS NOT NULL AND idempotency_key IS NOT NULL
+            AND source_application_id IS NULL AND source_application_revision IS NULL)
+        OR (profile_code IS NULL AND idempotency_key IS NULL
+            AND source_application_id IS NOT NULL AND source_application_revision IS NOT NULL)
+    )
 ) STRICT;
 
 -- 목록: 관할 조건 + 접수일 내림차순, 동률이면 ID 오름차순 (D-04)

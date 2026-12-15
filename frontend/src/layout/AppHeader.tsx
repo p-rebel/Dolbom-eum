@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { MOCK_API_ENABLED } from '../api/mockFlag';
 import { Link } from '../router';
-import { OFFICIAL_SITE } from '../siteConfig';
+import { DEMO_NOTICE } from '../siteConfig';
 import { SiteUtility } from './SiteUtility';
 
 /**
@@ -30,25 +30,17 @@ export function AppHeader({ logoTo, account, menu }: { logoTo: string; account?:
         <a href="#main">본문 바로가기</a>
       </div>
       <header id="krds-header" ref={headerRef}>
+        <div className="demo-banner">
+          <p className="inner"><strong>돌봄e음 시연</strong> <span>{DEMO_NOTICE}</span></p>
+        </div>
         <div className="header-in">
           <div className="header-container">
             <div className="inner">
               <SiteUtility />
               <div className="header-branding">
-                {/* 공식 표시를 켜면 운영기관 로고(정부 상징 + 보건복지부 지역사회 통합돌봄) 옆에 서비스 이름을 둔다. */}
-                {OFFICIAL_SITE ? (
-                  <div className="logo app-logo app-logo-official">
-                    <Link to={logoTo}>
-                      <img src="/images/mohw-logo.png" alt="보건복지부 지역사회 통합돌봄" width={374} height={48} />
-                      <span className="app-logo-service">돌봄e음</span>
-                    </Link>
-                  </div>
-                ) : (
-                  <div className="logo app-logo">
-                    <Link to={logoTo}>돌봄e음</Link>
-                  </div>
-                )}
-                {!OFFICIAL_SITE && <span className="krds-badge bg-light-secondary">가상 사례 시연</span>}
+                <div className="logo app-logo">
+                  <Link to={logoTo}>돌봄e음</Link>
+                </div>
                 {MOCK_API_ENABLED && <span className="krds-badge bg-light-warning">목업 모드</span>}
                 {account}
               </div>

@@ -984,71 +984,18 @@ fieldset.form-group {
   display: block;
 }
 
-/*
- * 공식 표시 로고(11/16): 운영기관 로고(정부 상징 + 보건복지부 지역사회 통합돌봄) | 서비스 이름 ‘돌봄e음’.
- * 원본 이미지는 374×48이라 높이 3.6rem으로 줄이고, 좁은 화면에서는 더 줄인다.
- */
-.app-logo-official a {
-  display: inline-flex;
-  align-items: center;
-  gap: 1.2rem;
+.demo-banner {
+  padding-block: .8rem;
+  background: #e9f1fb;
+  color: #17365a;
+  font-size: 1.45rem;
+  line-height: 1.5;
 }
 
-.app-logo-official img {
-  width: auto;
-  height: 3.6rem;
-}
-
-/*
- * 서비스 이름은 운영기관 로고 글자와 같은 색·굵기·크기로 나란히 쓴다(11/16).
- * 로고 이미지 글자를 화면에서 재어 맞췄다: 색 #575756(이미지 글자색), 보통 굵기, 글자 높이가 같아지는 2.1rem.
- */
-.app-logo-official .app-logo-service {
-  padding-left: 1.2rem;
-  border-left: 1px solid var(--krds-light-color-divider-gray-light);
-  color: #575756;
-  font-size: 2.1rem;
-  font-weight: 400;
-  letter-spacing: 0;
-}
-
-@media (max-width: 620px) {
-  .app-logo-official a {
-    flex-wrap: wrap;
-    gap: .4rem 1rem;
-  }
-
-  .app-logo-official img {
-    height: 2.6rem;
-  }
-}
-
-/* KRDS .f-logo는 KRDS 로고를 배경 그림으로 깔아 둔다. 운영기관 로고 이미지만 보이게 지운다. */
-#krds-footer .f-logo.app-footer-logo {
-  width: auto;
-  height: auto;
-  background: none;
-}
-
-.app-footer-logo img {
-  width: auto;
-  height: 3.6rem;
-}
-
-.app-footer-official .info-cs li {
+.demo-banner .inner {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: .4rem .8rem;
-}
-
-.app-footer-gap {
-  margin-left: .8rem;
-}
-
-.app-footer-demo {
-  margin-top: 1.2rem;
-  color: var(--krds-light-color-text-subtle);
+  column-gap: .8rem;
 }
 
 /* 짧은 화면(로그인)과 긴 화면 사이를 오갈 때 스크롤바가 생기고 사라지며 화면 전체가 옆으로 밀리지 않게 자리를 늘 비워 둔다. */

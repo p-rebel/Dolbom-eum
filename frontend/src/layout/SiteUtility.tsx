@@ -2,8 +2,7 @@ import { useRef, useState } from 'react';
 import { useDropdownDismiss } from './useDropdownDismiss';
 
 /**
- * KRDS 헤더 상단 유틸 메뉴(header-utility): 운영기관 누리집 링크와 글자 크기(krds-resize).
- * 대체할 보건복지부 통합돌봄 누리집과 같은 자리·같은 항목이다(11/16).
+ * KRDS 헤더 상단 유틸 메뉴(header-utility): 글자 크기(krds-resize).
  * 글자 크기는 KRDS가 rem(html 62.5% = 10px) 기준이라 html 글자 크기만 바꿔 화면 전체를 함께 키운다.
  */
 const SIZES = [
@@ -61,11 +60,6 @@ export function SiteUtility() {
   return (
     <div className="header-utility">
       <ul className="utility-list">
-        <li>
-          <a href="https://www.mohw.go.kr" className="krds-btn small text" target="_blank" rel="noreferrer" title="새 창 열기">
-            보건복지부 <i className="svg-icon ico-go" aria-hidden="true" />
-          </a>
-        </li>
         <li>
           <div ref={wrapRef} className={open ? 'krds-drop-wrap krds-resize drop-right active' : 'krds-drop-wrap krds-resize drop-right'}>
             <button

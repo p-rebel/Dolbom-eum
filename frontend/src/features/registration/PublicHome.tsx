@@ -4,7 +4,7 @@ import { AppHeader } from '../../layout/AppHeader';
 import { AccountArea, PublicMenu } from '../../layout/PublicNav';
 import { PageHead } from '../../layout/PageHead';
 import { Link, PageTitle } from '../../router';
-import { siteText } from '../../siteConfig';
+import { DEMO_NOTICE } from '../../siteConfig';
 
 const OFFICIAL_GUIDE = 'https://www.mohw.go.kr/menu.es?mid=a60200000000';
 const SUPPORT = [
@@ -66,7 +66,8 @@ function HomeOverview() {
             <p>의료·요양·돌봄을 지역에서 통합·연계하여, 누구나 익숙한 일상 속에서 건강한 삶을 이어가도록 지원하는 제도입니다.</p>
           </div>
           <div className="home-intro-actions">
-            <Link className="krds-btn large primary" to="/apply/new">돌봄 신청하기 <i className="svg-icon ico-angle right" aria-hidden="true" /></Link>
+            <Link className="krds-btn large primary" to="/apply/new">시연 신청 시작 <i className="svg-icon ico-angle right" aria-hidden="true" /></Link>
+            <p className="demo-action-note">{DEMO_NOTICE}</p>
             <Link className="krds-btn large secondary home-intro-guide" to="/apply">신청 안내 보기 <i className="svg-icon ico-angle right" aria-hidden="true" /></Link>
           </div>
         </section>
@@ -107,12 +108,12 @@ function HomeOverview() {
  * 오른쪽에 화면을 내려도 따라오는 ‘온라인 신청’ 상자. 전에는 한 단에 짧은 목록만 있어 왼쪽으로 몰려 보였다.
  */
 const APPLY_METHODS = [
-  { title: '신청 창구', desc: '신청자 주소지 읍면동 행정복지센터, 국민건강보험공단 지사 등', note: siteText('이 누리집의 ‘신청서 작성’으로 온라인 신청(가상 시연)도 할 수 있습니다.', '이 누리집의 ‘신청서 작성’으로 온라인 신청도 할 수 있습니다.') },
-  { title: '신청 방법', desc: siteText('방문 신청, 우편·팩스 신청, 온라인 신청(가상 시연)', '방문 신청, 우편·팩스 신청, 온라인 신청') },
+  { title: '신청 창구', desc: '주소지 읍면동 행정복지센터, 국민건강보험공단 지사 등' },
+  { title: '신청 방법', desc: '실제 신청 방법은 보건복지부 공식 이용안내를 확인해 주세요.' },
   { title: '신청자', desc: '대상자, 대상자 가족(8촌 이내의 친족), 후견인, 시군구(직권 신청), 기관 담당자', note: '기관 담당자는 본인의 동의가 있는 경우 신청할 수 있습니다.' },
 ];
 const GUIDE_STEPS = [
-  { title: '신청', desc: '읍면동 행정복지센터·국민건강보험공단 지사 또는 온라인으로 신청합니다.' },
+  { title: '신청', desc: '신청서를 제출하고 관할 담당자가 서류를 확인합니다.' },
   { title: '사전조사', desc: '접수일 기준 5일 이내에 대면 또는 유선으로 조사하고 결과를 안내합니다.' },
   { title: '통합판정조사·자체조사', desc: '복합적인 의료·돌봄 필요도를 국민건강보험공단 또는 지자체가 조사합니다.' },
   { title: '개인별 지원계획', desc: '조사 결과를 토대로 개인의 특성과 욕구에 맞춘 서비스 목표와 내용을 정합니다.' },
@@ -125,7 +126,7 @@ function ApplyGuide() {
   return (
     <div className="inner page registration-guide">
       <PageHead parents={[{ label: '홈', to: '/' }]} title="돌봄 신청 안내" />
-      <p className="registration-lead">의료·요양·돌봄이 함께 필요한 분은 주소지 읍면동이나 이 누리집에서 지역사회 통합돌봄을 신청할 수 있습니다.</p>
+      <p className="registration-lead">이 사이트에서는 가상 정보로 통합돌봄 신청과 진행 조회를 체험할 수 있습니다.</p>
       <div className="guide-layout">
         <div className="guide-body">
           <section className="guide-section" aria-labelledby="guide-method">
@@ -169,14 +170,14 @@ function ApplyGuide() {
         </div>
 
         <aside className="guide-aside" aria-labelledby="guide-apply-title">
-          <h2 id="guide-apply-title">온라인 신청</h2>
-          <p>{siteText('가상 정보로 신청서와 동의서를 작성해 가상 통합돌봄 접수처에 제출합니다.', '신청서와 동의서를 작성해 통합돌봄 접수처에 제출합니다.')}</p>
+          <h2 id="guide-apply-title">온라인 신청 시연</h2>
+          <p>{DEMO_NOTICE}</p>
           <dl className="guide-aside-info">
             <div><dt>소요 시간</dt><dd>약 5분</dd></div>
-            <div><dt>준비물</dt><dd>{siteText('대상자 정보, 가상 증빙(선택)', '대상자 정보, 증빙 서류(선택)')}</dd></div>
-            <div><dt>결과 안내</dt><dd>내 신청 현황, {NOTICE_METHODS}</dd></div>
+            <div><dt>준비물</dt><dd>대상자 정보, 가상 증빙(선택)</dd></div>
+            <div><dt>진행 확인</dt><dd>내 신청 현황</dd></div>
           </dl>
-          <Link className="krds-btn large primary guide-aside-btn" to="/apply/new">신청서 작성</Link>
+          <Link className="krds-btn large primary guide-aside-btn" to="/apply/new">시연 신청 시작</Link>
           <Link className="krds-btn medium secondary guide-aside-btn" to="/my/applications">내 신청 현황</Link>
           <a className="registration-text-link guide-aside-link" href={OFFICIAL_GUIDE} target="_blank" rel="noreferrer">보건복지부 통합돌봄 이용안내 (새 창)</a>
         </aside>

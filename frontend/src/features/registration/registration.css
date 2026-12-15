@@ -561,6 +561,11 @@
   justify-content: space-between;
 }
 
+.home-intro-actions .demo-action-note {
+  margin-top: 0;
+  font-size: 1.45rem;
+}
+
 /* 참고 화면의 진한 남색 두 번째 버튼. KRDS secondary(밝은 바탕)는 첫 버튼과 구분이 약하다. */
 .home-intro-actions .home-intro-guide {
   border-color: #0b2e5c;
