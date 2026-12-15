@@ -21,8 +21,9 @@ export function getDemoProfiles(signal?: AbortSignal) {
   return apiRequest<{ items: DemoProfile[] }>('/demo-profiles', { signal });
 }
 
-export function listCases(query: { status?: CaseStatus | ''; page?: number; pageSize?: number }, signal?: AbortSignal) {
+export function listCases(query: { q?: string; status?: CaseStatus | ''; page?: number; pageSize?: number }, signal?: AbortSignal) {
   const params = new URLSearchParams();
+  if (query.q) params.set('q', query.q);
   if (query.status) {
     params.set('status', query.status);
   }

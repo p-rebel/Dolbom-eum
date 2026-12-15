@@ -13,7 +13,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
-from .registration import RELATIONSHIPS, ApplicationForm, ApplicationSignatures, Signature
+from .registration import RELATIONSHIPS, ApplicationForm, ApplicationSignatures, Signature, TypedSignature
 
 _ASSETS = Path(__file__).with_name("assets") / "registration"
 # The template positions use the original PDF pages rendered at 100 dpi, measured from the upper-left.
@@ -65,6 +65,9 @@ class Overlay:
     def signature(self, strokes: Signature, box: tuple[int, int, int, int]) -> None:
         # Fit the ink itself inside the blank area, with room for the pen width.
         left, top, right, bottom = box
+        if isinstance(strokes, TypedSignature):
+            self.text(left + 2, (top + bottom) // 2 + 4, strokes.typed_name, right - left - 4)
+            return
         xs, ys = zip(*(point for stroke in strokes for point in stroke), strict=True)
         width, height = max(xs) - min(xs), max(ys) - min(ys)
         scale = min((right - left - 4) / max(width, 1), (bottom - top - 4) / max(height, 1))

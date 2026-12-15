@@ -4,7 +4,7 @@ import { STATUS_LABEL, STATUS_ORDER } from '../../api/labels';
 import type { CaseStatus } from '../../api/types';
 import { useAccount } from '../../auth/AuthContext';
 import { EmptyBlock, ErrorBlock, LoadingBlock, StatusBadge } from '../../components/Feedback';
-import { SelectField } from '../../components/FormFields';
+import { StaffSearch } from '../../components/StaffSearch';
 import { Pagination } from '../../components/Pagination';
 import { useApiData } from '../../hooks/useApiData';
 import { PageHead } from '../../layout/PageHead';
@@ -15,21 +15,13 @@ const PAGE_SIZE = 20;
 /** UI-02 신청 목록. 관할 내 신청을 접수일 최신순으로 보여준다. */
 export function CaseListPage() {
   const account = useAccount();
-  /** 적용된 조건 */
-  const [status, setStatus] = useState<CaseStatus | ''>('');
-  /** 선택 중인 조건. KRDS: 셀렉트 값을 바꿨다고 조회하지 않고 ‘조회’ 버튼으로 적용한다. */
-  const [draftStatus, setDraftStatus] = useState<CaseStatus | ''>('');
+  const [filter, setFilter] = useState<{ q: string; status: CaseStatus | '' }>({ q: '', status: '' });
+  const { status, q } = filter;
   const [page, setPage] = useState(1);
   const { data, error, loading, reload } = useApiData(
-    (signal) => listCases({ status, page, pageSize: PAGE_SIZE }, signal),
-    [status, page],
+    (signal) => listCases({ ...filter, page, pageSize: PAGE_SIZE }, signal),
+    [filter, page],
   );
-
-  function changeStatus(value: CaseStatus | '') {
-    setDraftStatus(value);
-    setStatus(value);
-    setPage(1);
-  }
 
   return (
     <div className="inner page">
@@ -44,30 +36,9 @@ export function CaseListPage() {
         }
       />
 
-      <section className="search-panel" aria-labelledby="case-filter-title">
-        <h2 id="case-filter-title" className="sr-only">
-          조회 조건
-        </h2>
-        <div className="filter-row">
-          <SelectField
-            id="case-status"
-            label="진행 상태"
-            fieldSize="medium"
-            emptyOption="전체"
-            value={draftStatus}
-            options={STATUS_ORDER.map((value) => ({ value, label: STATUS_LABEL[value] }))}
-            onChange={(event) => setDraftStatus(event.target.value as CaseStatus | '')}
-          />
-          <button type="button" className="krds-btn medium secondary" onClick={() => changeStatus(draftStatus)}>
-            조회
-          </button>
-          {status && (
-            <button type="button" className="krds-btn medium tertiary" onClick={() => changeStatus('')}>
-              조건 초기화
-            </button>
-          )}
-        </div>
-      </section>
+      <StaffSearch<CaseStatus> id="case" value={filter}
+        options={STATUS_ORDER.map((value) => ({ value, label: STATUS_LABEL[value] }))}
+        onSearch={(next) => { setFilter(next); setPage(1); }} />
 
       <section className="page-section" aria-labelledby="case-list-title">
         <h2 id="case-list-title" className="sr-only">
@@ -79,24 +50,16 @@ export function CaseListPage() {
             {status ? `진행 상태 ‘${STATUS_LABEL[status]}’ · ` : ''}총 <strong className="result-count">{data.total}</strong>건
           </p>
         )}
-        {loading && !data && <LoadingBlock label="신청 목록을 불러오는 중입니다." />}
+        {loading && <LoadingBlock label="신청 목록을 불러오는 중입니다." />}
         {error && <ErrorBlock message={error.message} onRetry={reload} />}
-        {data && data.items.length === 0 && (
-          <EmptyBlock message={status ? '조건에 맞는 신청이 없습니다.' : '관할에 접수된 신청이 없습니다.'}>
-            {status ? (
-              <button type="button" className="krds-btn medium secondary" onClick={() => changeStatus('')}>
-                조건 초기화
-              </button>
-            ) : (
-              account.role === 'TOWN' && (
-                <Link to="/cases/new" className="krds-btn medium secondary">
-                  새 접수
-                </Link>
-              )
+        {data && !loading && !error && data.items.length === 0 && (
+          <EmptyBlock message={status || q ? '조건에 맞는 신청이 없습니다.' : '관할에 접수된 신청이 없습니다.'}>
+            {!q && !status && account.role === 'TOWN' && (
+              <Link to="/cases/new" className="krds-btn medium secondary">새 접수</Link>
             )}
           </EmptyBlock>
         )}
-        {data && data.items.length > 0 && (
+        {data && !loading && !error && data.items.length > 0 && (
           <>
             <div className="krds-table-wrap mob-scroll">
               <table className="tbl col data">

@@ -3,11 +3,12 @@ import { ApiError, newRequestKey } from '../../api/client';
 import { NOTICE_METHOD_LABEL } from '../../api/labels';
 import {
   APPLICATION_TYPES, CARE_NEEDS, EVIDENCE_LABELS, EVIDENCE_PHOTO_MAX_BYTES, EVIDENCE_PHOTO_TYPES, EVIDENCE_SAMPLES, RELATIONSHIPS,
-  evidenceUrl, getApplicantProfile, getRegions, getSubmission, previewForms, submitApplication,
+  draftApi, type SavedDraft, evidenceUrl, getApplicantProfile, getRegions, getSubmission, previewForms, submitApplication,
   type ApplicationForm, type ApplicationType, type Beneficiary, type CareNeed,
   type DocumentKind, type Evidence, type EvidenceSample, type FormPreviews, type Person, type RelatedPerson, type Relationship, type Submission,
   type Signature, type SignedApplicationForm,
 } from '../../api/registration';
+import { useConfirm } from '../../components/ConfirmDialog';
 import { DateField } from '../../components/DateField';
 import { ErrorBlock, FormMessage, LoadingBlock } from '../../components/Feedback';
 import { CheckboxField, RadioGroup, SelectField } from '../../components/FormFields';
@@ -165,23 +166,75 @@ export function ApplicantCorrectionPage({ id }: { id: string }) {
 }
 
 export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
-  const previous = revision?.form;
+  const api = draftApi(revision);
+  const draft = useApiData(api.get, [revision?.id, revision?.revision]);
+  const [resume, setResume] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+  const confirm = useConfirm();
+
+  async function discard(saved: SavedDraft) {
+    if (!await confirm.ask({
+      title: '임시저장본을 삭제할까요?', rows: [['저장 시각', draftDate(saved)]],
+      confirmLabel: '임시저장본 삭제', note: '삭제한 내용은 복구할 수 없습니다. 이미 제출한 신청서는 그대로 유지됩니다.',
+    })) return;
+    setDeleting(true);
+    try {
+      await api.remove(saved.token);
+      draft.setData(null);
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : '임시저장본을 삭제하지 못했습니다.');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  if (draft.loading) return <LoadingBlock label="임시저장 내역을 확인하는 중" />;
+  if (draft.error) return <ErrorBlock message={draft.error.message} onRetry={draft.reload} />;
+  const saved = draft.data;
+  if (!saved || resume) return <ApplicationEditor revision={revision} initial={saved} />;
+  return (
+    <div className="inner page registration-form-page">
+      <PageHead parents={[{ label: '홈', to: '/' }]} title={revision ? '보완 신청서 작성' : '시연 신청서 작성'} />
+      <section className="registration-form-section">
+        <h2>작성 중인 신청서가 있습니다</h2>
+        <p className="registration-lead">{draftDate(saved)}에 저장한 신청 정보입니다. 동의 여부와 증빙을 다시 확인하고 서명해 주세요.</p>
+        {error && <FormMessage tone="error">{error}</FormMessage>}
+        {confirm.dialog}
+        <div className="registration-actions">
+          <button className="krds-btn large primary" disabled={deleting} onClick={() => setResume(true)}>이어서 작성</button>
+          <button className="krds-btn medium tertiary" disabled={deleting} onClick={() => discard(saved)}>임시저장본 삭제</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function draftDate(draft: SavedDraft) {
+  return new Date(draft.savedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function ApplicationEditor({ revision, initial }: { revision?: Submission; initial: SavedDraft | null }) {
+  const [saved, setSaved] = useState(initial);
+  const [saveNotice, setSaveNotice] = useState('');
+  const previous = initial?.fields ?? revision?.form;
+  const priorForm = initial ? undefined : revision?.form;
   const regions = useApiData(getRegions, []);
   const profile = useApiData(getApplicantProfile, []);
   const [step, setStep] = useState(0);
   const [applicationType, setApplicationType] = useState<ApplicationType>(previous?.applicationType ?? 'SELF');
-  const [regionCode, setRegionCode] = useState(previous?.regionCode ?? '');
+  const [regionCode, setRegionCode] = useState(revision?.form.regionCode ?? previous?.regionCode ?? '');
   const [beneficiary, setBeneficiary] = useState<Beneficiary>(previous?.beneficiary ?? EMPTY_BENEFICIARY);
   const [applicant, setApplicant] = useState<RelatedPerson>(previous?.applicant ?? EMPTY_APPLICANT);
   const [caregiver, setCaregiver] = useState<RelatedPerson | null>(previous?.caregiver ?? null);
   const [noticeRecipient, setNoticeRecipient] = useState<ApplicationForm['noticeRecipient']>(previous?.noticeRecipient ?? 'BENEFICIARY');
   const [noticeMethod, setNoticeMethod] = useState<ApplicationForm['noticeMethod']>(previous?.noticeMethod ?? 'SMS');
   const [careNeeds, setCareNeeds] = useState<CareNeed[]>(previous?.careNeeds ?? []);
-  const [consents, setConsents] = useState<Record<ConsentField, boolean | null>>(previous?.consents ?? EMPTY_CONSENTS);
-  const [preparedEvidence, setPreparedEvidence] = useState<Evidence[]>(previous?.evidence ?? []);
-  const [evidenceSample, setEvidenceSample] = useState<EvidenceSample | null>(previous?.evidenceSample ?? null);
+  const [consents, setConsents] = useState<Record<ConsentField, boolean | null>>(priorForm?.consents ?? EMPTY_CONSENTS);
+  const [preparedEvidence, setPreparedEvidence] = useState<Evidence[]>(priorForm?.evidence ?? []);
+  const [evidenceSample, setEvidenceSample] = useState<EvidenceSample | null>(priorForm?.evidenceSample ?? null);
   const hasPriorUpload = revision?.evidenceSource === 'UPLOAD';
-  const [retainEvidence, setRetainEvidence] = useState(hasPriorUpload);
+  const [retainEvidence, setRetainEvidence] = useState(hasPriorUpload && !initial);
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -245,9 +298,12 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
     }
     if (photoError) errors['evidence-photo-button'] = photoError;
     if (!confirmed) errors['confirm-demo-submission'] = '제출 전에 입력 내용을 확인했는지 선택해 주세요.';
-    if (!hasSignature(signatures.applicant)) errors['applicant-signature'] = '신청인 서명을 그려 주세요.';
-    if (needsPrivacySignature && !hasSignature(signatures.privacyConsent)) {
-      errors['privacy-signature'] = '개인정보 수집·이용 동의서에 서명해 주세요.';
+    if (!hasSignature(signatures.applicant, applicantSigner.name)) {
+      errors['applicant-signature'] = Array.isArray(signatures.applicant) ? '신청인 서명을 그려 주세요.' : '신청인 성명과 같게 입력해 주세요.';
+    }
+    if (needsPrivacySignature && !hasSignature(signatures.privacyConsent, privacySigner.name)) {
+      errors['privacy-signature'] = Array.isArray(signatures.privacyConsent)
+        ? '개인정보 수집·이용 동의서에 서명해 주세요.' : '동의서 서명자의 성명과 같게 입력해 주세요.';
     }
     return errors;
   }
@@ -258,8 +314,8 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
       'application-region': regionCode, 'demo-id': beneficiary.demoId, 'birth-date': beneficiary.birthDate,
       residence: beneficiary.residence ?? '', 'care-HEALTH': careNeeds.join(','),
       'evidence-photo-button': photoError ?? '', 'confirm-demo-submission': String(confirmed),
-      'applicant-signature': String(hasSignature(signatures.applicant)),
-      'privacy-signature': String(hasSignature(signatures.privacyConsent)),
+      'applicant-signature': String(hasSignature(signatures.applicant, applicantSigner.name)),
+      'privacy-signature': String(hasSignature(signatures.privacyConsent, privacySigner.name)),
     };
     const people: [string, Person | null][] = [['대상자', beneficiary], ['신청인', applicant], ['보호자', caregiver]];
     for (const [group, person] of people) {
@@ -284,13 +340,46 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
     return true;
   }
 
+  function resetApproval() {
+    setConfirmed(false);
+    setSignatures((value) => ({
+      applicant: Array.isArray(value.applicant) ? [] : { typedName: '' },
+      privacyConsent: Array.isArray(value.privacyConsent) ? [] : { typedName: '' },
+    }));
+    setPrepared(null);
+    setSaveNotice('');
+  }
+
+  async function saveDraft() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setSaveNotice('');
+    try {
+      const draft = await draftApi(revision).save({
+        applicationType, regionCode, applicant: applicationType === 'SELF' ? null : applicant,
+        beneficiary: { ...beneficiary, residence: beneficiary.residence?.trim() || null },
+        caregiver, noticeRecipient, noticeMethod, careNeeds,
+      }, saved?.token);
+      setSaved(draft);
+      setSaveNotice('신청 정보를 임시저장했습니다. 다음에 이 계정으로 같은 신청서 작성 화면을 열면 이어서 쓸 수 있습니다.');
+      if (step === 0 && Object.values(consents).every((value) => value === null) && !photo) setDirty(false);
+    } catch (cause) {
+      setError(cause instanceof ApiError && cause.status === 422
+        ? '빈칸은 남겨도 됩니다. 입력한 가상 성명, 주소, 연락처와 식별자의 형식을 확인해 주세요.'
+        : cause instanceof ApiError ? cause.message : '임시저장하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function changeType(type: ApplicationType) {
     setApplicationType(type);
     setApplicant((person) => ({ ...person, relationship: type === 'GUARDIAN' ? 'GUARDIAN' : 'CHILD' }));
     setNoticeRecipient(type === 'SELF' ? 'BENEFICIARY' : 'APPLICANT');
     setConsents((value) => ({ ...value, familyRecord: null }));
     setPreparedEvidence([]);
-    setSignatures(EMPTY_SIGNATURES);
+    resetApproval();
   }
 
   function loadSample() {
@@ -309,7 +398,7 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
     if (applicationType !== 'SELF' || !profile.data) return;
     setBeneficiary(profile.data.beneficiary);
     setRegionCode(profile.data.region.code);
-    setSignatures(EMPTY_SIGNATURES);
+    resetApproval();
     setDirty(true);
   }
 
@@ -323,7 +412,6 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
     if (!file.size || file.size > EVIDENCE_PHOTO_MAX_BYTES
       || !(file.type ? EVIDENCE_PHOTO_TYPES.includes(file.type) : /\.(jpe?g|png|webp)$/i.test(file.name))) {
       if (photoInput.current) photoInput.current.value = '';
-      setPhoto(null);
       setPhotoError('8MB 이하의 JPG, PNG, WebP 사진을 선택해 주세요.');
       return;
     }
@@ -342,6 +430,7 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
     event.preventDefault();
     if (busy) return;
     setError(null);
+    setSaveNotice('');
     if (step === 0) {
       if (stopAtFirstError(validateInfo())) return;
       setStep(1);
@@ -378,7 +467,7 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
     try {
       const submission = await submitApplication(
         prepared.form, prepared.key, prepared.photo,
-        revision && { id: revision.id, revision: revision.revision, retainEvidence: prepared.retainEvidence },
+        revision && { id: revision.id, revision: revision.revision, retainEvidence: prepared.retainEvidence }, saved?.token,
       );
       navigate('/my/applications/' + submission.id + '?done=1', { force: true });
     } catch (cause) {
@@ -416,9 +505,13 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
       {regions.loading && <LoadingBlock label="신청 가능한 지역을 불러오는 중" />}
       {regions.error && <ErrorBlock message={regions.error.message} onRetry={regions.reload} />}
       {regions.data && (
-        <form noValidate onSubmit={handleStep} onChange={() => {
+        <form noValidate onSubmit={handleStep} onChange={(event) => {
           setDirty(true);
-          if (step === 0) setSignatures(EMPTY_SIGNATURES);
+          setSaveNotice('');
+          if (step === 0) resetApproval();
+          if (step === 1 && (event.target as HTMLElement).closest('[aria-labelledby="evidence-heading"]')) {
+            setConfirmed(false);
+          }
         }}>
           <fieldset className="registration-step-fields" disabled={busy}>
           {step === 0 && (
@@ -448,7 +541,7 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
                     hint="숫자만 입력해도 됩니다(예: 19450503 → 1945-05-03)" error={errors['birth-date']}
                     onChange={(value) => {
                       setBeneficiary({ ...beneficiary, birthDate: value });
-                      setSignatures(EMPTY_SIGNATURES);
+                      resetApproval();
                       setDirty(true);
                     }} />
                   <SelectField id="beneficiary-sex" label="성별" optional value={beneficiary.sex ?? ''} emptyOption="선택 안 함"
@@ -524,7 +617,7 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
                       value={consents[field] === null ? '' : consents[field] ? 'yes' : 'no'} error={errors[field + '-yes']}
                       onChange={(value) => {
                         setConsents({ ...consents, [field]: value === 'yes' });
-                        setSignatures(EMPTY_SIGNATURES);
+                        resetApproval();
                       }} />
                   </div>
                 ))}
@@ -566,7 +659,15 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
                       </button>
                     </div>
                   </div>
-                  {photoError && <p id="evidence-photo-error" className="form-hint-invalid">{photoError}</p>}
+                  {photoError && (
+                    <div className="registration-options">
+                      <p id="evidence-photo-error" role="alert" className="form-hint-invalid">{photoError}</p>
+                      <button type="button" className="krds-btn medium tertiary" onClick={() => {
+                        setPhotoError(null);
+                        document.getElementById('evidence-photo-button')?.focus();
+                      }}>{photo || evidenceSample || retainEvidence ? '기존 증빙 유지' : '사진 없이 계속'}</button>
+                    </div>
+                  )}
                   {photo && (
                     <div className="file-list">
                       <ul className="upload-list">
@@ -574,7 +675,7 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
                           <div className="file-info">
                             <div className="file-name">{photo.name} [{fileSize(photo.size)}]</div>
                             <div className="btn-wrap">
-                              <button type="button" className="krds-btn medium text" onClick={clearPhoto}>
+                              <button type="button" className="krds-btn medium text" onClick={() => { clearPhoto(); setConfirmed(false); setDirty(true); }}>
                                 삭제<span className="sr-only"> {photo.name}</span> <i className="svg-icon ico-delete-fill" aria-hidden="true" />
                               </button>
                             </div>
@@ -611,14 +712,14 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
               <section className="registration-form-section" aria-labelledby="signature-heading">
                 <h2 id="signature-heading">서류 서명</h2>
                 <p className="registration-section-lead" id="signature-hint">
-                  마우스 왼쪽 버튼을 누른 채 움직이거나 손가락으로 칸 안에 서명을 그려 주세요. 아래 서명이 PDF 서명란에 들어갑니다.
+                  마우스나 손가락으로 서명하거나 ‘이름 입력’을 선택하세요. 선택한 서명이 시연용 PDF에 들어갑니다. 방식을 바꾸면 해당 서명은 지워집니다.
                 </p>
                 <SignaturePad id="applicant-signature"
-                  label={`${needsPrivacySignature ? '통합지원 신청서' : '통합지원 신청서 및 개인정보 동의서'} · ${applicantSigner.name}`}
+                  signer={applicantSigner.name} label={needsPrivacySignature ? '통합지원 신청서' : '통합지원 신청서 및 개인정보 동의서'}
                   value={signatures.applicant} onChange={(value) => changeSignature('applicant', value)}
                   disabled={busy} error={errors['applicant-signature']} />
                 {needsPrivacySignature && <SignaturePad id="privacy-signature"
-                  label={`개인정보 수집·이용 동의서 · ${privacySigner.name}`}
+                  signer={privacySigner.name} label="개인정보 수집·이용 동의서"
                   value={signatures.privacyConsent} onChange={(value) => changeSignature('privacyConsent', value)}
                   disabled={busy} error={errors['privacy-signature']} />}
               </section>
@@ -640,11 +741,21 @@ export function ApplicationPage({ revision }: { revision?: Submission } = {}) {
           )}
           </fieldset>
 
+          {step < 2 && (
+            <div className="registration-draft">
+              <div>
+                <p>{saved ? '최근 임시저장 · ' + draftDate(saved) : '작성 중에 잠시 멈춰야 하나요?'}</p>
+                <p className="text-subtle">1단계 신청 정보만 이 계정에 저장됩니다. 사진, 동의 선택과 서명은 저장되지 않습니다.</p>
+              </div>
+              <button type="button" className="krds-btn medium secondary" disabled={busy} onClick={saveDraft}>임시저장</button>
+            </div>
+          )}
+          {saveNotice && <FormMessage tone="success">{saveNotice}</FormMessage>}
           {error && <FormMessage tone="error">{error}</FormMessage>}
           <div className="registration-actions">
             {step > 0 && (
               <button type="button" className="krds-btn medium secondary" disabled={busy || uncertain}
-                onClick={() => { setError(null); setShown({ errors: {}, values: {} }); setStep(step - 1); }}>이전</button>
+                onClick={() => { setSaveNotice(''); setError(null); setShown({ errors: {}, values: {} }); setStep(step - 1); }}>이전</button>
             )}
             <button type="submit" className="krds-btn large primary" disabled={busy}>
               {busy ? '처리 중…' : step === 0 ? '동의와 증빙으로' : step === 1 ? '서류 미리보기' : revision ? '가상 보완 자료 제출' : '가상 신청 제출'}

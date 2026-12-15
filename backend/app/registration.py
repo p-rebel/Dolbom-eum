@@ -97,7 +97,14 @@ def _check_ink(strokes: list[SignatureStroke]) -> list[SignatureStroke]:
     return strokes
 
 
-Signature = Annotated[list[SignatureStroke], Field(min_length=1, max_length=64), AfterValidator(_check_ink)]
+InkSignature = Annotated[list[SignatureStroke], Field(min_length=1, max_length=64), AfterValidator(_check_ink)]
+
+
+class TypedSignature(CamelModel):
+    typed_name: DemoName
+
+
+Signature = InkSignature | TypedSignature
 
 
 class ApplicationSignatures(CamelModel):
@@ -158,7 +165,15 @@ class SignedApplicationForm(ApplicationForm):
 
     def require_signatures(self) -> ApplicationSignatures:
         if self.signatures is None:
-            raise ApiError(422, "VALIDATION_ERROR", "신청인 서명을 그려 주세요.", "signatures.applicant")
+            raise ApiError(422, "VALIDATION_ERROR", "신청인 서명을 입력해 주세요.", "signatures.applicant")
         if (self.applicant is not None or self.caregiver is not None) and self.signatures.privacy_consent is None:
-            raise ApiError(422, "VALIDATION_ERROR", "개인정보 동의서 서명을 그려 주세요.", "signatures.privacyConsent")
+            raise ApiError(422, "VALIDATION_ERROR", "개인정보 동의서 서명을 입력해 주세요.", "signatures.privacyConsent")
+        applicant = (self.applicant or self.beneficiary).name
+        privacy = (self.caregiver or self.beneficiary).name
+        for signature, expected, field in (
+            (self.signatures.applicant, applicant, "applicant"),
+            (self.signatures.privacy_consent, privacy, "privacyConsent"),
+        ):
+            if isinstance(signature, TypedSignature) and signature.typed_name != expected:
+                raise ApiError(422, "VALIDATION_ERROR", "서명할 분의 가상 성명과 일치해야 합니다.", f"signatures.{field}")
         return self.signatures

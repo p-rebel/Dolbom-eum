@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type PointerEvent } from 'react';
-import type { Signature } from '../../api/registration';
+import { TextField } from '../../components/TextField';
+import type { InkSignature, Signature } from '../../api/registration';
 
 const WIDTH = 480;
 const HEIGHT = 200;
@@ -7,7 +8,8 @@ const MAX_POINTS = 1200;
 const MAX_STROKES = 64;
 type Point = [number, number];
 
-export function hasSignature(value: Signature) {
+export function hasSignature(value: Signature, signer: string) {
+  if (!Array.isArray(value)) return Boolean(signer.trim()) && value.typedName.trim() === signer.trim();
   return value.some(([start, ...points]) => points.some(([x, y]) => x !== start[0] || y !== start[1]));
 }
 
@@ -31,8 +33,33 @@ function pointerPoint({ currentTarget, clientX, clientY }: PointerEvent<HTMLCanv
   ];
 }
 
-export function SignaturePad({ id, label, value, onChange, disabled, error }: {
+export function SignaturePad({ id, label, signer, value, onChange, disabled, error }: {
+  signer: string;
   id: string; label: string; value: Signature; onChange: (value: Signature) => void; disabled: boolean; error?: string;
+}) {
+  const drawMode = Array.isArray(value);
+  return (
+    <div className="registration-signature">
+      <h3 id={id + '-label'}>{label} · {signer}</h3>
+      <div className="signature-modes" role="group" aria-labelledby={id + '-label'}>
+        <button type="button" className={'krds-btn medium ' + (drawMode ? 'primary' : 'tertiary')} aria-pressed={drawMode} disabled={disabled}
+          onClick={() => { if (!drawMode) onChange([]); }}>직접 그리기</button>
+        <button type="button" className={'krds-btn medium ' + (drawMode ? 'tertiary' : 'primary')} aria-pressed={!drawMode} disabled={disabled}
+          onClick={() => { if (drawMode) onChange({ typedName: '' }); }}>이름 입력</button>
+      </div>
+      {drawMode ? (
+        <Drawing id={id} value={value} onChange={onChange} disabled={disabled} error={error} />
+      ) : (
+        <TextField id={id} label="서명자 이름" aria-label={label + ' 서명자 이름'} value={value.typedName} disabled={disabled}
+          maxLength={14} autoComplete="off" error={error} hint={'‘' + signer.trim() + '’을 띄어쓰기까지 같게 입력하세요.'}
+          onChange={(event) => onChange({ typedName: event.target.value })} />
+      )}
+    </div>
+  );
+}
+
+function Drawing({ id, value, onChange, disabled, error }: {
+  id: string; value: InkSignature; onChange: (value: InkSignature) => void; disabled: boolean; error?: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const active = useRef<{ pointerId: number; points: Point[]; limit: number } | null>(null);
@@ -91,8 +118,7 @@ export function SignaturePad({ id, label, value, onChange, disabled, error }: {
   }
 
   return (
-    <div className="registration-signature">
-      <h3 id={id + '-label'}>{label}</h3>
+    <>
       <div className={error ? 'registration-signature-box is-error' : 'registration-signature-box'}>
         <canvas id={id} ref={canvas} width={WIDTH} height={HEIGHT} tabIndex={disabled ? -1 : 0}
           aria-labelledby={id + '-label'} aria-describedby={error ? 'signature-hint ' + id + '-error' : 'signature-hint'}
@@ -102,7 +128,7 @@ export function SignaturePad({ id, label, value, onChange, disabled, error }: {
       </div>
       {error && <p id={id + '-error'} className="form-hint-invalid">{error}</p>}
       <button type="button" className="krds-btn small secondary" disabled={disabled || !value.length}
-        aria-label={label + ' 지우기'} onClick={() => onChange([])}>지우기</button>
-    </div>
+        aria-label="서명 지우기" aria-describedby={id + '-label'} onClick={() => onChange([])}>지우기</button>
+    </>
   );
 }

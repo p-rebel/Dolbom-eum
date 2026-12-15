@@ -38,7 +38,8 @@ export interface ApplicationForm {
   confirmed: true;
 }
 
-export type Signature = [number, number][][];
+export type InkSignature = [number, number][][];
+export type Signature = InkSignature | { typedName: string };
 export interface SignedApplicationForm extends ApplicationForm {
   signatures: { applicant: Signature; privacyConsent: Signature | null };
 }
@@ -55,7 +56,7 @@ export const SUBMISSION_PROGRESS_LABEL = {
   PLANNING: '지원계획 수립·안내',
   SERVICE_TRACKING: '서비스 연계·제공 중',
   MONITORING: '모니터링 진행 중',
-  ASSESSMENT_COMPLETE: '판정 완료',
+  ASSESSMENT_COMPLETE: '판정 완료 · 지원 비해당',
 } as const;
 export interface SubmissionSummary {
   id: string;
@@ -143,6 +144,29 @@ export const DOCUMENTS: Record<DocumentKind, string> = {
   application: '통합지원 신청서', 'privacy-consent': '개인정보 수집·이용 동의서',
 };
 
+export type DraftFields = Pick<ApplicationForm, 'applicationType' | 'regionCode' | 'beneficiary' |
+  'applicant' | 'caregiver' | 'noticeRecipient' | 'noticeMethod' | 'careNeeds'>;
+export interface SavedDraft {
+  token: string;
+  fields: DraftFields;
+  savedAt: string;
+}
+
+export function draftApi(revision?: Submission) {
+  const path = '/application-drafts/' + (revision ? encodeURIComponent(revision.id) : 'new');
+  const url = (token?: string) => {
+    const params = new URLSearchParams();
+    if (revision) params.set('revision', String(revision.revision));
+    if (token) params.set('token', token);
+    return (params.size ? path + '?' + params : path) as `/${string}`;
+  };
+  return {
+    get: (signal: AbortSignal) => apiRequest<SavedDraft | null>(url(), { signal }),
+    save: (fields: DraftFields, token?: string) => apiRequest<SavedDraft>(url(), { method: 'PUT', body: { fields, token } }),
+    remove: (token: string) => apiRequest<void>(url(token), { method: 'DELETE' }),
+  };
+}
+
 export function getRegions(signal: AbortSignal) {
   return apiRequest<SubmissionRegion[]>('/application-regions', { signal });
 }
@@ -164,7 +188,7 @@ function readPhoto(file: File): Promise<string> {
 
 export async function submitApplication(
   form: SignedApplicationForm, key: string, photo: File | null,
-  revision?: { id: string; revision: number; retainEvidence: boolean },
+  revision?: { id: string; revision: number; retainEvidence: boolean }, draftToken?: string,
 ) {
   const endpoint = revision ? `/applications/${encodeURIComponent(revision.id)}/revisions` as const : '/applications';
   const evidencePhoto = photo ? await readPhoto(photo) : undefined;
@@ -172,13 +196,17 @@ export async function submitApplication(
     ? { ...form, revision: revision.revision, retainEvidence: revision.retainEvidence, evidencePhoto }
     : { ...form, evidencePhoto };
   return apiRequest<Submission>(endpoint, {
-    method: 'POST', body,
+    method: 'POST', body: { ...body, draftToken },
     headers: { 'Idempotency-Key': key },
   });
 }
-export function getSubmissions(audience: SubmissionAudience, page: number, signal: AbortSignal) {
+export type InboxFilter = 'SUBMITTED' | 'CHANGES_REQUESTED' | 'ACCEPTED' | '';
+export function getSubmissions(audience: SubmissionAudience, page: number, signal: AbortSignal, q = '', status: InboxFilter = '') {
+  const params = new URLSearchParams({ page: String(page) });
+  if (q) params.set('q', q);
+  if (status) params.set('status', status);
   const endpoint = audience === 'staff' ? '/intake' : '/applications';
-  return apiRequest<Page<SubmissionSummary>>(endpoint + '?page=' + page as `/${string}`, { signal });
+  return apiRequest<Page<SubmissionSummary>>(endpoint + '?' + params as `/${string}`, { signal });
 }
 export function getSubmission(audience: SubmissionAudience, id: string, signal: AbortSignal, revision?: number) {
   const endpoint = audience === 'staff' ? '/intake/' : '/applications/';

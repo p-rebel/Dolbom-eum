@@ -10,7 +10,7 @@ from importlib import resources
 from pathlib import Path
 
 DB_PATH_ENV = "DOLBOMEUM_DB_PATH"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 BUSY_TIMEOUT_MS = 5000
 
 # 로컬 개발 기본 경로: 저장소 루트의 var/ (git 제외). 팀 서버는 환경값으로 저장소 밖 경로를 지정한다.
@@ -22,6 +22,7 @@ EXPECTED_TABLES = frozenset(
         "demo_sessions",
         "demo_profiles",
         "applicant_profiles",
+        "application_drafts",
         "mock_applications",
         "mock_application_evidence",
         "mock_verification_attempts",
@@ -118,7 +119,7 @@ def init_db(path: Path | str | None = None, *, reset: bool = False) -> Path:
                 CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp'));
             """
         restore = ""
-        if 1 <= current < SCHEMA_VERSION:
+        if 1 <= current < 6:  # v6 already has online case links. v7 only adds the draft table.
             # Keep foreign-key names pointing to the replacement tables during the rebuild.
             conn.execute("PRAGMA foreign_keys = OFF")
             conn.execute("PRAGMA legacy_alter_table = ON")

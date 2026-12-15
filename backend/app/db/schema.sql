@@ -50,7 +50,17 @@ CREATE TABLE IF NOT EXISTS demo_profiles (
 
 CREATE INDEX IF NOT EXISTS ix_demo_profiles_town ON demo_profiles (town_code);
 
--- 신청자가 제출한 모의 신청과 확정된 서류. 담당자 사례의 접수와 별도로 관리한다.
+-- 신청자별 1단계 임시저장. slot은 신규 신청(new) 또는 보완 대상 신청 ID다.
+CREATE TABLE IF NOT EXISTS application_drafts (
+    owner_id TEXT NOT NULL REFERENCES demo_accounts(id) ON DELETE CASCADE,
+    slot TEXT NOT NULL,
+    token TEXT NOT NULL,
+    saved_at TEXT NOT NULL,
+    fields TEXT NOT NULL CHECK (json_valid(fields)),
+    PRIMARY KEY (owner_id, slot)
+) STRICT;
+
+-- 제출한 모의 신청과 확정된 서류. 접수한 사례는 원본과 제출 차수를 참조한다.
 CREATE TABLE IF NOT EXISTS mock_applications (
     id                  TEXT PRIMARY KEY,
     submission_number   TEXT NOT NULL UNIQUE,

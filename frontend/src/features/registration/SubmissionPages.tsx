@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
+import { StaffSearch } from '../../components/StaffSearch';
 import { TextField } from '../../components/TextField';
 import { CheckboxField } from '../../components/FormFields';
 import {
   APPLICATION_TYPES, CARE_NEEDS, EVIDENCE_LABELS, EVIDENCE_SAMPLES, RELATIONSHIPS,
   SUBMISSION_PROGRESS_LABEL, acceptSubmission, documentUrl, evidenceUrl, getSubmission, getSubmissions, requestCorrection,
-  type ApplicationForm, type Submission, type SubmissionAudience,
+  type ApplicationForm, type InboxFilter, type Submission, type SubmissionAudience,
 } from '../../api/registration';
 import { EmptyBlock, ErrorBlock, FormMessage, LoadingBlock } from '../../components/Feedback';
 import { Pagination } from '../../components/Pagination';
@@ -25,17 +26,29 @@ const INTAKE_TITLE = '온라인 신청 접수함';
 
 export function SubmissionListPage({ audience }: { audience: SubmissionAudience }) {
   const [page, setPage] = useState(1);
-  const result = useApiData((signal) => getSubmissions(audience, page, signal), [audience, page]);
+  const [filter, setFilter] = useState<{ q: string; status: InboxFilter }>({ q: '', status: '' });
+  const result = useApiData((signal) => getSubmissions(audience, page, signal, filter.q, filter.status), [audience, page, filter]);
   const title = audience === 'staff' ? INTAKE_TITLE : '내 신청 현황';
+  const emptyMessage = filter.q || filter.status ? '조건에 맞는 신청이 없습니다.' : '관할에 제출된 모의 신청이 없습니다.';
   const path = audience === 'staff' ? '/intake' : '/my/applications';
 
   return (
     <div className="inner page registration-submissions">
       <PageHead parents={[{ label: '홈', to: '/' }]} title={title} />
+      {audience === 'staff' && (
+        <StaffSearch<InboxFilter> id="intake" value={filter} options={[
+          { value: 'SUBMITTED', label: '담당자 확인 대기' },
+          { value: 'CHANGES_REQUESTED', label: '보완 대기' },
+          { value: 'ACCEPTED', label: '접수 완료 · 후속 처리 포함' },
+        ]} onSearch={(next) => { setFilter(next); setPage(1); }} />
+      )}
       {result.loading && <LoadingBlock label="모의 신청을 불러오는 중" />}
+      {audience === 'staff' && !result.loading && !result.error && result.data && (
+        <p role="status" className="result-summary">총 <strong className="result-count">{result.data.total}</strong>건</p>
+      )}
       {result.error && <ErrorBlock message={result.error.message} onRetry={result.reload} />}
       {!result.loading && !result.error && result.data?.items.length === 0 && (
-        <EmptyBlock message={audience === 'staff' ? '관할에 제출된 모의 신청이 없습니다.' : '제출한 모의 신청이 없습니다.'}>
+        <EmptyBlock message={audience === 'staff' ? emptyMessage : '제출한 모의 신청이 없습니다.'}>
           {audience === 'applicant' && <Link className="krds-btn medium primary" to="/apply/new">시연 신청 시작</Link>}
         </EmptyBlock>
       )}
@@ -59,6 +72,17 @@ export function SubmissionListPage({ audience }: { audience: SubmissionAudience 
     </div>
   );
 }
+
+const NEXT_STEP: Record<Submission['progress'], string> = {
+  SUBMITTED: '담당자가 서류를 확인하고 있습니다. 보완 요청이 오면 이 화면에서 신청서를 수정할 수 있습니다.',
+  CHANGES_REQUESTED: '아래 사유를 확인하고 최신 제출본에서 ‘보완 신청서 작성’을 눌러 다시 제출하세요. 신청번호는 유지됩니다.',
+  RECEIVED: '접수가 끝났습니다. 다음 단계는 읍면동 담당자의 사전조사입니다.',
+  ASSESSMENT: '사전조사가 끝났습니다. 시군구 담당자가 판정 결과를 기록하면 다음 단계가 표시됩니다.',
+  PLANNING: '지원계획 수립 대상입니다. 담당자가 서비스와 제공 계획을 정한 뒤 안내하는 단계입니다.',
+  SERVICE_TRACKING: '지원계획 안내가 끝났습니다. 담당자가 서비스 연계와 이용 여부를 확인합니다.',
+  MONITORING: '담당자가 서비스 이용 상황과 돌봄 필요의 변화를 확인합니다. 추가로 제출할 서류는 없습니다.',
+  ASSESSMENT_COMPLETE: '이번 시연에서는 지원계획 수립 대상에 해당하지 않아 절차가 끝났습니다. 실제 지원 여부는 주소지 읍면동 행정복지센터에 문의하세요.',
+};
 
 function SubmittedValues({ form }: { form: ApplicationForm }) {
   return (
@@ -241,6 +265,7 @@ export function SubmissionDetailPage({ id, audience }: { id: string; audience: S
             <section className="registration-form-section" aria-labelledby="submission-progress">
               <h2 id="submission-progress">현재 진행 상황</h2>
               <p><strong>{SUBMISSION_PROGRESS_LABEL[submission.progress]}</strong></p>
+              {!staff && <p className="registration-next-step">{NEXT_STEP[submission.progress]}</p>}
               {submission.receivedOn && <p>시연 접수일 {submission.receivedOn}</p>}
               <p>최근 처리 {DATE_TIME.format(new Date(submission.progressUpdatedAt))}</p>
               {staff && submission.caseId && (
